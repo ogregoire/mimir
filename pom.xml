@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"
+         child.project.url.inherit.append.path="false">
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>be.imgn.parent</groupId>
+    <artifactId>parent</artifactId>
+    <version>2026-12-01</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>be.imgn.mimir</groupId>
+  <artifactId>mimir-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <name>Mimir Parent</name>
+  <description>A very performant SQL DBMS built on nothing but the JDK.</description>
+  <url>https://github.com/ogregoire/mimir</url>
+  <inceptionYear>2026</inceptionYear>
+
+  <modules>
+    <module>mimir</module>
+    <module>mimir-jdbc</module>
+  </modules>
+
+  <scm child.scm.connection.inherit.append.path="false"
+       child.scm.developerConnection.inherit.append.path="false"
+       child.scm.url.inherit.append.path="false">
+    <connection>scm:git:https://github.com/ogregoire/mimir.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/ogregoire/mimir.git</developerConnection>
+    <url>https://github.com/ogregoire/mimir</url>
+    <tag>HEAD</tag>
+  </scm>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>be.imgn.mimir</groupId>
+        <artifactId>mimir</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+</project>

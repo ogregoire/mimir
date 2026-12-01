@@ -1,0 +1,62 @@
+# Mimir
+
+A very performant, embedded, OLTP SQL DBMS in Java 25 using nothing but the JDK, plus a JDBC driver.
+Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (driver).
+
+**When resuming work, read `docs/ROADMAP.md` first.** It says what is done and what is next.
+
+## Toolchain
+
+- JDK 25 and Maven ≥ 3.10 are required (enforced by the parent POM). Always build with `./mvnw`.
+- In a fresh cloud container without JDK 25:
+  `mkdir -p /opt/jdk && curl -fsSL https://download.oracle.com/java/25/latest/jdk-25_linux-x64_bin.tar.gz | tar xz -C /opt/jdk`
+  then `export JAVA_HOME=$(echo /opt/jdk/jdk-25*)`.
+
+## Commands
+
+- Full build, all gates: `./mvnw -B -ntp verify`
+- One module: `./mvnw -B -ntp verify -pl mimir` (add `-am` when `mimir-jdbc` needs a fresh `mimir`)
+- One test class / method: `./mvnw -B -ntp verify -pl mimir -Dtest=ClassName` / `-Dtest=ClassName#method`
+- Format only: `./mvnw -B -ntp spotless:apply` (also runs automatically at `validate`)
+
+## Hard rules
+
+- Runtime dependencies: the JDK only. `org.jspecify:jspecify` (annotations) is the single exception.
+- Test dependencies: JUnit 6 and AssertJ only. No JMH, no Mockito, no Testcontainers.
+- `mimir` must not depend on `java.sql`. Only package `be.imgn.mimir` is exported; the rest is internal.
+- `mimir-jdbc` uses only the exported `be.imgn.mimir` API (so a remote implementation can replace the embedded one).
+- Nothing above `.storage` / `.wal` may assume a file exists (in-memory databases come later behind the same SPIs).
+- Only `VectorKernels` may reference `jdk.incubator.vector`; `ScalarKernels` must always give identical results.
+- Never weaken, skip or delete a test to get a green build.
+- On-disk format changes bump the format version documented in `docs/ARCHITECTURE.md`.
+
+## Quality gates (from `be.imgn.parent:parent`) and how to satisfy them
+
+- Spotless (palantir-java-format) rewrites sources at `validate`; do not hand-format, re-read files after a build.
+- javac `-Xlint:all -Werror`; Error Prone; NullAway on `be.imgn` — every package has a `@NullMarked`
+  `package-info.java`, use `@Nullable` from jspecify. `System.out`/`System.err` are errors.
+- No fully qualified names in code, including `module-info.java` (use imports).
+- Checkstyle highlights: line ≤ 120; method ≤ 60 lines; cyclomatic complexity ≤ 12; ≤ 7 parameters;
+  ≤ 4 returns per method (≤ 2 for void); no magic numbers in main code (named constants; 0, 1, 2 allowed);
+  no trailing comments; try nesting depth ≤ 1; classes final unless designed for extension; no public
+  fields; public types and methods need Javadoc including `@throws` for declared-in-body exceptions;
+  declaration order (static fields, instance fields, constructors, methods; inner types last);
+  overloads adjacent. Tests are exempt from MagicNumber, Javadoc, MethodLength and MethodName.
+- `dependency:analyze` fails on unused or undeclared dependencies.
+- Parsers and codecs must be table-driven or split into small methods to respect the complexity limits.
+
+## Conventions
+
+- Conventional Commits 1.0.0. Each commit builds green. Commit and push per coherent unit.
+- Update `docs/ROADMAP.md` in the same commit as the work it describes.
+- Record a design choice that could be re-litigated as `docs/decisions/NNNN-title.md`.
+- SQL behaviour follows PostgreSQL unless `docs/SQL.md` says otherwise; SQLSTATE codes follow PostgreSQL's table.
+- A SQL feature is done when its script under `mimir/src/test/resources` passes.
+
+## Documentation map
+
+- `docs/ROADMAP.md` — milestones, status, next steps.
+- `docs/ARCHITECTURE.md` — layers, SPIs, on-disk formats, invariants.
+- `docs/SQL.md` — supported dialect and deviations from PostgreSQL.
+- `docs/decisions/` — architecture decision records.
+- `docs/BENCHMARKS.md` — dated benchmark results (from milestone 8).
