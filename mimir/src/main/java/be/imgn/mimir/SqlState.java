@@ -18,6 +18,9 @@ public final class SqlState {
     /** Transactions wait for each other in a cycle; this one was chosen to fail. */
     public static final String DEADLOCK_DETECTED = "40P01";
 
+    /** A lock could not be obtained in time. */
+    public static final String LOCK_NOT_AVAILABLE = "55P03";
+
     /** The statement was interrupted. */
     public static final String QUERY_CANCELED = "57014";
 

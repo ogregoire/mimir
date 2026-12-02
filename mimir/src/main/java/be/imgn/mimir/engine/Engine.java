@@ -8,6 +8,7 @@ import be.imgn.mimir.SqlState;
 import be.imgn.mimir.catalog.Catalog;
 import be.imgn.mimir.exec.ExecContext;
 import be.imgn.mimir.exec.Executor;
+import be.imgn.mimir.exec.Outcome;
 import be.imgn.mimir.exec.Prepared;
 import be.imgn.mimir.sql.parse.SqlParser;
 import be.imgn.mimir.storage.BufferPool;
@@ -22,25 +23,29 @@ import be.imgn.mimir.type.Values;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.locks.Lock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.StampedLock;
 import org.jspecify.annotations.Nullable;
 
 /**
  * An embedded database.
  *
- * <p>Until transactions exist, statements are isolated by one database-wide lock: readers share it, writers hold it
- * exclusively, and every statement commits on its own.
+ * <p>Every statement runs in a transaction of its own and reads through a snapshot, so readers and writers do not block
+ * each other; writers of the same row wait for one another. Statements share the schema lock, which a statement that
+ * creates or drops a table or an index takes exclusively.
  */
 public final class Engine implements Database {
 
     private static final String DATA_FILE = "data.mimir";
     private static final int DEFAULT_FRAMES = 4096;
+    private static final int MAX_RESTARTS = 1000;
+    private static final Duration SCHEMA_LOCK_TIMEOUT = Duration.ofSeconds(10);
 
     private final FilePageStore store;
     private final BufferPool pool;
     private final Executor executor;
-    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private final StampedLock schema = new StampedLock();
     private final TxManager transactions;
     private volatile boolean closed;
 
@@ -83,7 +88,7 @@ public final class Engine implements Database {
 
     @Override
     public void close() {
-        lock.writeLock().lock();
+        long stamp = schema.writeLock();
         try {
             if (!closed) {
                 closed = true;
@@ -91,7 +96,7 @@ public final class Engine implements Database {
                 store.close();
             }
         } finally {
-            lock.writeLock().unlock();
+            schema.unlockWrite(stamp);
         }
     }
 
@@ -112,23 +117,61 @@ public final class Engine implements Database {
                         SqlState.DATATYPE_MISMATCH, "parameter $" + (i + 1) + ": " + e.getMessage(), e);
             }
         }
-        Lock held = prepared.readOnly() ? lock.readLock() : lock.writeLock();
-        held.lock();
+        long stamp = prepared.definesSchema() ? lockSchema() : schema.readLock();
+        try {
+            requireOpen();
+            return new MaterializedResult(run(prepared, values));
+        } finally {
+            schema.unlock(stamp);
+        }
+    }
+
+    /** Runs a statement in a transaction of its own, again whenever a concurrent update gets in its way. */
+    private Outcome run(Prepared prepared, Object[] values) {
+        for (int attempt = 0; attempt < MAX_RESTARTS; attempt++) {
+            Outcome outcome = attempt(prepared, values);
+            if (outcome != null) {
+                return outcome;
+            }
+        }
+        throw new MimirException(SqlState.SERIALIZATION_FAILURE, "could not serialize access due to concurrent update");
+    }
+
+    /** Returns null if the statement met a row changed after its snapshot was taken; it has then been undone. */
+    private @Nullable Outcome attempt(Prepared prepared, Object[] values) {
         Transaction transaction = transactions.begin(Isolation.READ_COMMITTED);
         Snapshot snapshot = transaction.nextCommand();
         try {
-            requireOpen();
-            Result result = new MaterializedResult(prepared.execute(new ExecContext(values, snapshot)));
+            Outcome outcome = prepared.execute(new ExecContext(values, snapshot));
             transaction.commit();
-            return result;
+            return outcome;
         } catch (WriteConflict e) {
-            throw new MimirException(
-                    SqlState.SERIALIZATION_FAILURE, "could not serialize access due to concurrent update", e);
+            return null;
         } finally {
             transaction.rollback();
             transaction.release(snapshot);
-            held.unlock();
         }
+    }
+
+    /**
+     * Takes the schema lock exclusively. The attempts are short so that statements are never held up behind a
+     * definition that itself waits for a long-running one.
+     */
+    private long lockSchema() {
+        long deadline = System.nanoTime() + SCHEMA_LOCK_TIMEOUT.toNanos();
+        try {
+            while (System.nanoTime() < deadline) {
+                long stamp = schema.tryWriteLock(1, TimeUnit.MILLISECONDS);
+                if (stamp != 0) {
+                    return stamp;
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MimirException(SqlState.QUERY_CANCELED, "interrupted while waiting for the schema lock", e);
+        }
+        throw new MimirException(
+                SqlState.LOCK_NOT_AVAILABLE, "could not lock the schema: other statements or transactions are busy");
     }
 
     private void requireOpen() {

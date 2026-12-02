@@ -53,6 +53,15 @@ public final class Prepared {
     }
 
     /**
+     * Tells whether the statement creates or drops tables or indexes.
+     *
+     * @return whether it must run alone
+     */
+    public boolean definesSchema() {
+        return Executor.definesSchema(statement);
+    }
+
+    /**
      * Executes the statement.
      *
      * @param context the parameters and the view of the data to run with

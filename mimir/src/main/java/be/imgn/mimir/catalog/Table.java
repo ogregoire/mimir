@@ -6,6 +6,7 @@ import be.imgn.mimir.storage.HeapFile;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /** A table: its columns, constraints, storage and indexes. */
 public final class Table {
@@ -21,6 +22,7 @@ public final class Table {
     private final long catalogTid;
     private final List<Index> indexes = new CopyOnWriteArrayList<>();
     private final AtomicLong identity = new AtomicLong(IDENTITY_UNKNOWN);
+    private final ReentrantLock keyLock = new ReentrantLock();
 
     Table(String name, List<Column> columns, List<Expr> checks, HeapFile heap, long catalogTid) {
         this.name = name;
@@ -83,6 +85,16 @@ public final class Table {
      */
     public List<Index> indexes() {
         return indexes;
+    }
+
+    /**
+     * Returns the lock that makes checking the unique keys of a new row and storing the row one step, so that two
+     * writers cannot both find a key free. It is held briefly and never while waiting for a transaction.
+     *
+     * @return the lock
+     */
+    public ReentrantLock keyLock() {
+        return keyLock;
     }
 
     /**

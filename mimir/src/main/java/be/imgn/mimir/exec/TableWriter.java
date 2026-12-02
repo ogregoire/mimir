@@ -28,13 +28,60 @@ final class TableWriter {
 
     private TableWriter() {}
 
-    /** Stores a new row; fails with 23505 if it duplicates a unique key of a row that exists or may come to exist. */
+    /** Stores a new row; see {@link #insert(Table, Object[], ExecContext, Index)}. */
     static long insert(Table table, Object[] row, ExecContext context) {
+        return insert(table, row, context, null);
+    }
+
+    /**
+     * Stores a new row; fails with 23505 if it duplicates a unique key of a row that exists. If a transaction in
+     * progress created or deleted a row with such a key, its end is awaited first.
+     *
+     * @param arbiter an index whose duplicates the statement handles itself for the rows it sees; a duplicate found
+     *     there was therefore committed after the statement's snapshot and is reported as a write conflict
+     */
+    static long insert(Table table, Object[] row, ExecContext context, @Nullable Index arbiter) {
         Transaction transaction = context.transaction();
         byte[][] keys = keys(table, row);
-        for (int i = 0; i < keys.length; i++) {
-            requireUnique(table, table.indexes().get(i), keys[i], row, transaction);
+        while (true) {
+            long pending;
+            table.keyLock().lock();
+            try {
+                pending = pendingKey(table, keys, row, context, arbiter);
+                if (pending == NO_CONFLICT) {
+                    return store(table, keys, row, transaction);
+                }
+            } finally {
+                table.keyLock().unlock();
+            }
+            transaction.awaitEnd(pending);
         }
+    }
+
+    /** Returns the transaction whose end decides whether a key of the row is free, or throws if one is taken. */
+    private static long pendingKey(
+            Table table, byte[][] keys, Object[] row, ExecContext context, @Nullable Index arbiter) {
+        Transaction transaction = context.transaction();
+        for (int i = 0; i < keys.length; i++) {
+            Index index = table.indexes().get(i);
+            long outcome =
+                    index.unique() && !hasNull(index, row) ? conflict(table, index, keys[i], transaction) : NO_CONFLICT;
+            if (outcome == Versions.SETTLED && index == arbiter) {
+                throw transaction.conflict();
+            }
+            if (outcome == Versions.SETTLED) {
+                throw new MimirException(
+                        SqlState.UNIQUE_VIOLATION,
+                        "duplicate key value violates unique constraint \"" + index.name() + "\"");
+            }
+            if (outcome != NO_CONFLICT) {
+                return outcome;
+            }
+        }
+        return NO_CONFLICT;
+    }
+
+    private static long store(Table table, byte[][] keys, Object[] row, Transaction transaction) {
         byte[] tuple = RowCodec.encode(row, table.types(), TupleHeader.SIZE);
         long tid = Versions.insert(table.heap(), tuple, transaction);
         for (int i = 0; i < keys.length; i++) {
@@ -63,29 +110,16 @@ final class TableWriter {
         return insert(table, newRow, context);
     }
 
-    /** Tells whether a row with the same key in a unique index exists for a writer, waiting until that is settled. */
-    static boolean exists(Table table, Index index, Object[] row, ExecContext context) {
-        Transaction transaction = context.transaction();
-        byte[] key = key(table, index, row);
-        if (hasNull(index, row)) {
-            return false;
-        }
-        long outcome = conflict(table, index, key, transaction);
-        while (outcome != NO_CONFLICT && outcome != Versions.SETTLED) {
-            transaction.awaitEnd(outcome);
-            outcome = conflict(table, index, key, transaction);
-        }
-        return outcome == Versions.SETTLED;
-    }
-
     /**
      * Adds an existing version to one index, as when the index is built. Only a version nobody deleted takes part in
      * the uniqueness of the index.
      */
     static void index(Table table, Index index, Object[] row, long tid, boolean live, ExecContext context) {
         byte[] key = key(table, index, row);
-        if (live) {
-            requireUnique(table, index, key, row, context.transaction());
+        boolean checked = live && index.unique() && !hasNull(index, row);
+        if (checked && conflict(table, index, key, context.transaction()) != NO_CONFLICT) {
+            throw new MimirException(
+                    SqlState.UNIQUE_VIOLATION, "could not create unique index \"" + index.name() + "\": duplicate key");
         }
         index.tree().insert(MemorySegment.ofArray(KeyCodec.withTid(key, tid)), tid);
     }
@@ -124,22 +158,6 @@ final class TableWriter {
             keys[i] = key(table, table.indexes().get(i), row);
         }
         return keys;
-    }
-
-    private static void requireUnique(Table table, Index index, byte[] key, Object[] row, Transaction transaction) {
-        if (!index.unique() || hasNull(index, row)) {
-            return;
-        }
-        long outcome = conflict(table, index, key, transaction);
-        while (outcome != NO_CONFLICT) {
-            if (outcome == Versions.SETTLED) {
-                throw new MimirException(
-                        SqlState.UNIQUE_VIOLATION,
-                        "duplicate key value violates unique constraint \"" + index.name() + "\"");
-            }
-            transaction.awaitEnd(outcome);
-            outcome = conflict(table, index, key, transaction);
-        }
     }
 
     /**

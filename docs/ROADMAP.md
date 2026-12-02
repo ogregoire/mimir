@@ -30,10 +30,11 @@ commit each:
 2. [x] `ExecContext` (parameters + snapshot) handed to `Operator.open`; one transaction per statement.
 3. [x] Versioned rows under the existing lock: tuple header, visibility in scans, version-aware unique checks,
    statement atomicity by undo, format version 2 (`nextXid` in the meta page).
-4. [ ] Concurrency: schema lock instead of the database lock, row-conflict waits, deadlock
-   detection, statement restart under READ COMMITTED, rollback of open work on close.
+4. [x] Concurrency: schema lock instead of the database lock, row-conflict waits, deadlock
+   detection, statement restart under READ COMMITTED, per-table key lock for unique checks.
 5. [ ] Explicit transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`/`RELEASE`,
-   `SET TRANSACTION`, isolation levels, failed state; two-session SQL scripts.
+   `SET TRANSACTION`, isolation levels, failed state, rollback of open work on close; two-session
+   SQL scripts.
 6. [ ] Streaming results (supersedes ADR 0008).
 7. [ ] Vacuum: dead-version removal, `VACUUM`, automatic trigger, reuse of freed heap space.
 8. [ ] Docs: ADR 0009, `SQL.md`, `ARCHITECTURE.md`.
@@ -45,7 +46,7 @@ READ COMMITTED restarts a statement on a write conflict instead of re-checking t
 ## Milestone 4 as delivered
 
 SQL runs end to end on a file database through the public API (`Mimir.open` → `Database` →
-`Session.execute` → `Result`), autocommit, with one database-wide reader/writer lock.
+`Session.execute` → `Result`), autocommit.
 
 Runtime values, casts, row codec, index key codec; persistent catalog (meta page + catalog
 heap of `CREATE` statements); expression compiler; operators (seq scan, values, filter, project,

@@ -140,6 +140,19 @@ id, and the value is the tuple id, so equal keys can coexist; uniqueness is chec
 
 - WAL record format — with durability.
 
+## Concurrency above the storage layer — implemented
+
+- Every statement reads through a `Snapshot`; readers take no row locks and never wait for writers.
+- Statements hold the schema lock (`Engine`, a `StampedLock`) shared; `CREATE`/`DROP` take it
+  exclusively, in short attempts so that waiting for it never queues other statements, and give
+  up with `55P03` after 10 seconds.
+- A writer claims a row version by setting `xmax` under the page latch. If another transaction in
+  progress holds it, the writer waits for that transaction to end (`TxManager.awaitEnd`, which
+  refuses to close a cycle: `40P01`). If the other transaction committed, a READ COMMITTED
+  statement is undone and run again with a new snapshot (`tx.WriteConflict`, at most 1000 times).
+- Checking the unique keys of a new row and storing it happen under the table's key lock
+  (`Table.keyLock`), released before waiting for a transaction whose end decides a key.
+
 ## Concurrency in the storage layer — implemented
 
 - `BufferPool`: lock-striped page table, clock eviction with second chance. A page is pinned while

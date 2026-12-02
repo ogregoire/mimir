@@ -14,6 +14,7 @@ import be.imgn.mimir.type.KeyCodec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 
 /** Executes parsed statements against a catalog. Callers serialise writers. */
@@ -30,6 +31,11 @@ public final class Executor {
             Map.entry(Statement.CreateIndex.class, (x, s, sql, c) -> x.createIndex((Statement.CreateIndex) s, c)),
             Map.entry(Statement.DropIndex.class, (x, s, sql, p) -> x.dropIndex((Statement.DropIndex) s)),
             Map.entry(Statement.Explain.class, (x, s, sql, p) -> x.explain((Statement.Explain) s)));
+    private static final Set<Class<? extends Statement>> DEFINITIONS = Set.of(
+            Statement.CreateTable.class,
+            Statement.DropTable.class,
+            Statement.CreateIndex.class,
+            Statement.DropIndex.class);
 
     private final Catalog catalog;
 
@@ -50,6 +56,16 @@ public final class Executor {
      */
     public static boolean isReadOnly(Statement statement) {
         return statement instanceof Query || statement instanceof Statement.Explain;
+    }
+
+    /**
+     * Tells whether a statement creates or drops tables or indexes.
+     *
+     * @param statement a parsed statement
+     * @return whether it must run while no other statement does
+     */
+    public static boolean definesSchema(Statement statement) {
+        return DEFINITIONS.contains(statement.getClass());
     }
 
     /**

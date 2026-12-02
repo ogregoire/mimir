@@ -1,0 +1,189 @@
+package be.imgn.mimir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ConcurrencyTest {
+
+    private static final int THREADS = 8;
+
+    @TempDir
+    Path dir;
+
+    private static long scalar(Session session, String sql, Object... parameters) {
+        try (Result result = session.execute(sql, parameters)) {
+            assertThat(result.next()).isTrue();
+            return (Long) Objects.requireNonNull(result.get(0));
+        }
+    }
+
+    private static long count(Session session, String sql, Object... parameters) {
+        try (Result result = session.execute(sql, parameters)) {
+            return result.updateCount();
+        }
+    }
+
+    /** Runs a task on every thread, each with its own session, and returns what the tasks returned. */
+    private static <T> List<T> onAllThreads(Database database, Worker<T> worker) throws Exception {
+        List<T> results = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(THREADS)) {
+            List<Future<T>> futures = new ArrayList<>();
+            for (int i = 0; i < THREADS; i++) {
+                int thread = i;
+                Callable<T> task = () -> {
+                    try (Session session = database.connect()) {
+                        return worker.work(session, thread);
+                    }
+                };
+                futures.add(pool.submit(task));
+            }
+            for (Future<T> future : futures) {
+                results.add(future.get(120, TimeUnit.SECONDS));
+            }
+        }
+        return results;
+    }
+
+    @Test
+    void concurrentIncrementsAreNotLost() throws Exception {
+        int rounds = 200;
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE counter (id INT PRIMARY KEY, n INT)").close();
+            session.execute("INSERT INTO counter VALUES (1, 0), (2, 0)").close();
+            onAllThreads(database, (own, thread) -> {
+                for (int i = 0; i < rounds; i++) {
+                    assertThat(count(own, "UPDATE counter SET n = n + 1 WHERE id = 1"))
+                            .isEqualTo(1);
+                    assertThat(count(own, "UPDATE counter SET n = n + 1 WHERE n >= 0 AND id = 2"))
+                            .isEqualTo(1);
+                }
+                return thread;
+            });
+            assertThat(scalar(session, "SELECT n FROM counter WHERE id = 1")).isEqualTo((long) THREADS * rounds);
+            assertThat(scalar(session, "SELECT sum(n) FROM counter")).isEqualTo(2L * THREADS * rounds);
+            assertThat(scalar(session, "SELECT count(*) FROM counter")).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void aUniqueKeyIsGivenToOneWriterOnly() throws Exception {
+        int keys = 300;
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE claim (k INT PRIMARY KEY, owner INT, tag TEXT UNIQUE)")
+                    .close();
+            List<Integer> won = onAllThreads(database, (own, thread) -> {
+                int inserted = 0;
+                for (int k = 0; k < keys; k++) {
+                    try {
+                        inserted += (int) count(own, "INSERT INTO claim VALUES (?, ?, ?)", k, thread, "t" + k);
+                    } catch (MimirException e) {
+                        assertThat(e.sqlState()).isEqualTo("23505");
+                    }
+                    inserted += (int) count(
+                            own, "INSERT INTO claim VALUES (?, ?, NULL) ON CONFLICT (k) DO NOTHING", k + keys, thread);
+                }
+                return inserted;
+            });
+            assertThat(won.stream().mapToInt(Integer::intValue).sum()).isEqualTo(2 * keys);
+            assertThat(scalar(session, "SELECT count(*) FROM claim")).isEqualTo(2L * keys);
+            assertThat(scalar(session, "SELECT count(DISTINCT k) FROM claim")).isEqualTo(2L * keys);
+            assertThat(scalar(session, "SELECT count(DISTINCT tag) FROM claim")).isEqualTo(keys);
+            for (int thread = 0; thread < THREADS; thread++) {
+                assertThat(scalar(session, "SELECT count(*) FROM claim WHERE owner = ?", thread))
+                        .isEqualTo((long) won.get(thread));
+            }
+        }
+    }
+
+    @Test
+    void readersSeeConsistentSnapshotsWhileWritersWork() throws Exception {
+        int accounts = 20;
+        long total = accounts * 100L;
+        AtomicBoolean done = new AtomicBoolean();
+        AtomicInteger transfers = new AtomicInteger();
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE acct (id INT PRIMARY KEY, balance INT NOT NULL)")
+                    .close();
+            for (int i = 0; i < accounts; i++) {
+                session.execute("INSERT INTO acct VALUES (?, 100)", i).close();
+            }
+            List<Long> checks = onAllThreads(database, (own, thread) -> {
+                long seen = 0;
+                if (thread % 2 == 0) {
+                    for (int i = 0; i < 300; i++) {
+                        int from = ThreadLocalRandom.current().nextInt(accounts);
+                        int to = (from + 1 + ThreadLocalRandom.current().nextInt(accounts - 1)) % accounts;
+                        assertThat(count(
+                                        own,
+                                        "UPDATE acct SET balance = balance + CASE WHEN id = $1 THEN -1 ELSE 1 END"
+                                                + " WHERE id IN ($1, $2)",
+                                        from,
+                                        to))
+                                .isEqualTo(2);
+                        transfers.incrementAndGet();
+                    }
+                    done.set(true);
+                } else {
+                    while (!done.get()) {
+                        assertThat(scalar(own, "SELECT sum(balance) FROM acct")).isEqualTo(total);
+                        assertThat(scalar(own, "SELECT count(*) FROM acct WHERE id >= 0"))
+                                .isEqualTo(accounts);
+                        seen++;
+                    }
+                }
+                return seen;
+            });
+            assertThat(checks.stream().mapToLong(Long::longValue).sum()).isPositive();
+            assertThat(transfers.get()).isEqualTo(THREADS / 2 * 300);
+            assertThat(scalar(session, "SELECT sum(balance) FROM acct")).isEqualTo(total);
+        }
+    }
+
+    @Test
+    void definitionsRunAloneBetweenStatements() throws Exception {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id INT, v INT)").close();
+            onAllThreads(database, (own, thread) -> {
+                for (int i = 0; i < 50; i++) {
+                    own.execute("INSERT INTO t VALUES (?, ?)", thread * 1000 + i, i)
+                            .close();
+                    if (thread == 0 && i % 10 == 0) {
+                        own.execute("CREATE INDEX IF NOT EXISTS t_id ON t (id)").close();
+                        own.execute("CREATE TABLE IF NOT EXISTS other (x INT)").close();
+                    }
+                    if (thread == 1 && i % 10 == 5) {
+                        own.execute("DROP INDEX IF EXISTS t_id").close();
+                    }
+                    assertThat(scalar(own, "SELECT count(*) FROM t WHERE id = ?", thread * 1000 + i))
+                            .isEqualTo(1);
+                }
+                return thread;
+            });
+            session.execute("CREATE UNIQUE INDEX t_unique ON t (id)").close();
+            assertThat(scalar(session, "SELECT count(*) FROM t")).isEqualTo(THREADS * 50L);
+        }
+    }
+
+    @FunctionalInterface
+    private interface Worker<T> {
+        T work(Session session, int thread);
+    }
+}

@@ -80,10 +80,9 @@ final class ConflictHandler {
             if (existing != null) {
                 return targets.length == 0 ? null : update(scan.tid(), existing, row, context);
             }
-            requireUnseen(row, context);
         }
         try {
-            written.add(TableWriter.insert(table, row, context));
+            written.add(TableWriter.insert(table, row, context, arbiter));
             return row;
         } catch (MimirException e) {
             if (skipAnyViolation && SqlState.UNIQUE_VIOLATION.equals(e.sqlState())) {
@@ -112,17 +111,6 @@ final class ConflictHandler {
         rules.apply(updated, values);
         written.add(TableWriter.update(table, tid, updated, context));
         return updated;
-    }
-
-    /**
-     * Fails if a row with the arbiter key exists that the statement cannot see: it was committed after the snapshot was
-     * taken, so the statement must be run again or, under REPEATABLE READ, the transaction fails.
-     */
-    private void requireUnseen(Object[] row, ExecContext context) {
-        Index index = arbiter;
-        if (index != null && TableWriter.exists(table, index, row, context)) {
-            throw context.transaction().conflict();
-        }
     }
 
     /** Finds the unique index on exactly the given columns, in any order. */
