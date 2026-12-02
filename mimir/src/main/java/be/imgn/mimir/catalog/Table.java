@@ -2,8 +2,10 @@ package be.imgn.mimir.catalog;
 
 import be.imgn.mimir.DataType;
 import be.imgn.mimir.sql.ast.Expr;
+import be.imgn.mimir.sql.ast.Statement;
 import be.imgn.mimir.storage.HeapFile;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -32,6 +34,7 @@ public final class Table {
     private volatile long versions;
     private volatile @Nullable String primaryKeyIndex;
     private volatile List<ForeignKey> foreignKeys = List.of();
+    private volatile Statement.@Nullable CreateTable definition;
 
     Table(String name, List<Column> columns, List<Expr> checks, HeapFile heap, long catalogTid) {
         this.name = name;
@@ -176,6 +179,20 @@ public final class Table {
     /** Records which index enforces the primary key, and returns this. */
     Table primaryKeyIndex(@Nullable String index) {
         primaryKeyIndex = index;
+        return this;
+    }
+
+    /**
+     * Returns the definition of the table in its canonical form, every constraint named.
+     *
+     * @return the {@code CREATE TABLE} that describes the table as it is
+     */
+    public Statement.CreateTable definition() {
+        return Objects.requireNonNull(definition);
+    }
+
+    Table definition(Statement.CreateTable canonical) {
+        definition = canonical;
         return this;
     }
 

@@ -7,6 +7,7 @@ import be.imgn.mimir.type.Casts;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
@@ -34,8 +35,7 @@ final class ForeignKeys {
                 throw new MimirException(
                         SqlState.UNDEFINED_TABLE, "relation \"" + reference.table() + "\" does not exist");
             }
-            String name =
-                    key.name() != null ? key.name() : table.name() + "_" + String.join("_", key.columns()) + "_fkey";
+            String name = Objects.requireNonNull(key.name());
             int[] columns = positions(table, key.columns());
             Index index = reference.columns().isEmpty()
                     ? primaryKey(referenced, columns.length)

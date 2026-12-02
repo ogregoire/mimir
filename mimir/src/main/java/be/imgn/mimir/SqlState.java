@@ -69,6 +69,9 @@ public final class SqlState {
     /** A NOT NULL column received a null. */
     public static final String NOT_NULL_VIOLATION = "23502";
 
+    /** An object with the name exists already. */
+    public static final String DUPLICATE_OBJECT = "42710";
+
     /** A foreign key cannot be declared as given. */
     public static final String INVALID_FOREIGN_KEY = "42830";
 

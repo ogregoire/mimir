@@ -35,7 +35,20 @@ waiting for transactions in progress (`exec.KeySearch`, `exec.Referential`); rul
 metadata. Tests: `15_foreign_keys.test`, `14_catalog.test`, `ConcurrencyTest`,
 `CrashRecoveryTest`, `StatementParserTest`, `MetaDataTest`. What is left is in `docs/TODO.md`.
 
-## Current milestone: 9. Performance pass
+## In progress: ALTER TABLE
+
+Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
+
+- [x] `sql.ast.SqlPrinter` writes expressions, types and `CREATE TABLE` back as SQL that parses
+  to the same tree; every constraint has a name (checks included) and `Table.definition()` holds
+  the table's definition in one canonical form. Nothing visible changes yet.
+- [ ] The statement and the actions that only change the catalog: renames, defaults, `NOT NULL`,
+  adding and dropping constraints.
+- [ ] The actions that change the stored columns, by copying the table: add column, drop
+  column, change type.
+- [ ] Crash and concurrency tests, documents, ADR 0015.
+
+## Next milestone: 9. Performance pass
 
 Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
 each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.
