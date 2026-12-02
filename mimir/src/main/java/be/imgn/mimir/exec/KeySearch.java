@@ -25,6 +25,9 @@ final class KeySearch {
     /** Returned by {@link #find} when no version has the key. */
     static final long NONE = -2L;
 
+    /** Says that a version changed while it was being judged, so that the search must start again. */
+    private static final long CHANGED = -3L;
+
     private KeySearch() {}
 
     /**
@@ -83,7 +86,9 @@ final class KeySearch {
                 ? byIndex(table, index, columns, values, wanted, rows, transaction)
                 : byHeap(table, columns, wanted, rows, transaction);
         while (pending != Versions.SETTLED) {
-            transaction.awaitEnd(pending);
+            if (pending != CHANGED) {
+                transaction.awaitEnd(pending);
+            }
             rows.clear();
             pending = index != null
                     ? byIndex(table, index, columns, values, wanted, rows, transaction)
@@ -227,17 +232,30 @@ final class KeySearch {
             values = TableWriter.decode(table, page, offset, length);
         }
 
-        /** Adds the version to the rows if it has the key and exists; returns the transaction it depends on. */
+        /**
+         * Adds the version to the rows if it has the key and exists; returns the transaction it depends on.
+         *
+         * <p>A transaction that is no longer in progress has committed only if its mark is still there: one that rolls
+         * back removes its versions and clears its marks before it ends. So the header is read again once the
+         * transactions it names are known to have ended, and a version that changed meanwhile is judged anew.
+         */
         long judge(long tid, Table table, int[] columns, byte[] wanted, List<Row> rows, Transaction transaction) {
             @Nullable Object[] key = KeySearch.values(values, columns);
             if (Arrays.asList(key).contains(null) || !Arrays.equals(wanted, encode(table, columns, key))) {
                 return Versions.SETTLED;
             }
             long pending = Versions.pending(xmin, xmax, transaction);
-            if (pending == Versions.SETTLED && xmax == TupleHeader.NONE) {
+            if (pending != Versions.SETTLED) {
+                return pending;
+            }
+            long[] now = new long[2];
+            if (!Versions.header(table.heap(), tid, now) || now[0] != xmin || now[1] != xmax) {
+                return CHANGED;
+            }
+            if (xmax == TupleHeader.NONE) {
                 rows.add(new Row(tid, xmin, values));
             }
-            return pending;
+            return Versions.SETTLED;
         }
     }
 }

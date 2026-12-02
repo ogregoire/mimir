@@ -328,7 +328,7 @@ class ConcurrencyTest {
             if ("ok".equals(result) && random.nextBoolean()) {
                 result = outcome(session, "SELECT count(*) FROM child WHERE parent = " + random.nextInt(KEYS));
             }
-            boolean commit = "ok".equals(result) && random.nextInt(8) > 0;
+            boolean commit = "ok".equals(result) && random.nextInt(3) > 0;
             session.execute(commit ? "COMMIT" : "ROLLBACK").close();
             assertThat(result).isIn("ok", "23503", "23505", "40001", "40P01");
             stored += commit && sql.startsWith("INSERT INTO child") ? 1 : 0;
@@ -353,7 +353,7 @@ class ConcurrencyTest {
 
     private static String referencingChange(ThreadLocalRandom random, AtomicInteger next) {
         int key = random.nextInt(KEYS);
-        return random.nextInt(4) == 0
+        return random.nextBoolean()
                 ? "UPDATE child SET parent = " + key + " WHERE id = " + random.nextInt(next.get() + 1)
                 : "INSERT INTO child VALUES (" + next.incrementAndGet() + ", " + key + ")";
     }
