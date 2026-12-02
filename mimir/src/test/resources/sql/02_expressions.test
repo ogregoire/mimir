@@ -1,0 +1,80 @@
+# Expression semantics.
+
+query
+SELECT 1 = 1, 1 <> 1, 2 BETWEEN 1 AND 3, 5 NOT BETWEEN 1 AND 3, 'b' > 'a', NULL = NULL, NULL IS NULL
+----
+true|false|true|true|true|NULL|true
+
+query
+SELECT TRUE OR NULL, FALSE OR NULL, FALSE AND NULL, NOT NULL, NOT TRUE
+----
+true|NULL|false|NULL|false
+
+query
+SELECT 1 IN (1, 2), 3 IN (1, 2), 3 IN (1, NULL), 3 NOT IN (1, 2), NULL IN (1)
+----
+true|false|NULL|true|NULL
+
+query
+SELECT 'abc' LIKE 'a%', 'abc' LIKE '_b_', 'abc' LIKE 'A%', 'abc' ILIKE 'A%', 'a%c' LIKE 'a\%c', 'a.c' LIKE 'abc' , 'abc' NOT LIKE '%z'
+----
+true|true|false|true|true|false|true
+
+query
+SELECT CASE WHEN 1 > 2 THEN 'a' WHEN 2 > 1 THEN 'b' ELSE 'c' END, CASE 3 WHEN 1 THEN 'one' END, CASE 2 WHEN 2 THEN 10 ELSE 2.5 END
+----
+b|NULL|10
+
+query
+SELECT CAST('42' AS INT) + 1, '7'::bigint * 2, 3.7::int, 42::text || '!', '2026-12-01'::date, CAST(1 AS BOOLEAN)
+----
+43|14|4|42!|2026-12-01|true
+
+query
+SELECT 1 + 1.5, 1 + 2.5e0::double precision, 10 / 4.0, 2 * 3.50
+----
+2.5|3.5|2.5000000000000000|7.00
+
+query
+SELECT coalesce(NULL, NULL, 3), nullif(1, 1), nullif(1, 2), greatest(1, 5, 3), least('b', 'a'), abs(-4), abs(-2.5)
+----
+3|NULL|1|5|a|4|2.5
+
+query
+SELECT lower('AbC'), upper('AbC'), length('héllo'), trim('  x '), substr('abcdef', 2, 3), substr('abcdef', 4), replace('aXbX', 'X', '-')
+----
+abc|ABC|5|x|bcd|def|a-b-
+
+query
+SELECT round(2.5), round(2.567, 2), floor(-1.5), ceil(1.2), round(3.5e0::double precision), sqrt(16)
+----
+3|2.57|-2|2|4.0|4.0
+
+query
+SELECT DATE '2026-01-31' < DATE '2026-02-01', TIMESTAMP '2026-01-01 10:00:00' = '2026-01-01 10:00'
+----
+true|true
+
+statement error 22012
+SELECT 1 / 0
+
+statement error 22003
+SELECT 2147483647 + 1
+
+statement error 22P02
+SELECT 'x'::int
+
+statement error 42883
+SELECT 1 + TRUE
+
+statement error 42883
+SELECT nosuch(1)
+
+statement error 42804
+SELECT 1 WHERE 5
+
+statement error 42846
+SELECT TRUE::date
+
+statement error 42P02
+SELECT $1

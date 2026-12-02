@@ -93,7 +93,7 @@ final class Planner {
             for (int i = 0; i < width; i++) {
                 Typed cell = compiler.compile(row.get(i));
                 compiled.add(cell);
-                types[i] = merge(types[i], cell.type());
+                types[i] = ExprCompiler.commonResult(types[i], cell.type());
             }
             rows.add(compiled);
         }
@@ -113,13 +113,6 @@ final class Planner {
             names.add("column" + i);
         }
         return new Plan(new Operators.Rows(evals), names, List.of(types));
-    }
-
-    private static DataType merge(DataType current, DataType next) {
-        if (current.kind() == TypeKind.UNKNOWN) {
-            return next;
-        }
-        return next.kind() == TypeKind.UNKNOWN ? current : ExprCompiler.common(current, next);
     }
 
     private Plan setOperation(Query.SetOperation operation) {

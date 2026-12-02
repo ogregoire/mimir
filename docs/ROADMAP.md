@@ -21,47 +21,43 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 
 ## Current milestone: 4. Execution
 
-Goal: SQL end to end on a file database, autocommit, single session first.
+SQL runs end to end on a file database through the public API (`Mimir.open` → `Database` →
+`Session.execute` → `Result`), autocommit, with one database-wide reader/writer lock.
 
-Done:
+Done: runtime values, casts, row codec, index key codec; persistent catalog (meta page + catalog
+heap of `CREATE` statements); expression compiler; operators (seq scan, values, filter, project,
+sort, limit, nested-loop join of every kind, hash aggregate, distinct/intersect/except, append);
+one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` with defaults, identity, `NOT NULL`,
+`CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING`; `CREATE/DROP TABLE/INDEX`;
+`EXPLAIN` for queries; SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
+`SqlScriptTest`).
 
-- `DataType`/`TypeKind` moved to the public package `be.imgn.mimir` (result metadata needs them).
-- `.type.Values` (runtime representation), `.type.Casts` (conversions + type constraints),
-  `.type.RowCodec` (binary row format with room for a tuple header).
+Left in this milestone, in order:
 
-Next, in this order (design already decided, see below):
-
-1. `.type.KeyCodec`: byte-comparable index keys. Per column: marker byte (`0x01` value, `0xFF`
-   null so nulls sort last), integers as 8-byte big-endian with the sign bit flipped, doubles as
-   transformed IEEE bits, text as UTF-8 with `0x00` → `0x00 0xFF` and terminator `0x00 0x00`,
-   boolean 1 byte; `DESC` columns invert their bytes. `NUMERIC` keys: not indexable at first (`0A000`).
-   Every index entry is `key ++ tid` (8-byte big-endian) so that several versions of a key can
-   coexist; uniqueness is checked by a prefix scan plus visibility.
-2. `.catalog`: `Table`, `Column`, `Index` descriptors and `Catalog`. Persistence in the style of
-   `sqlite_master`: page 0 is a meta page (magic, format version, head page of the catalog heap);
-   the catalog heap stores one row per object `(kind, name, table, root page, sql)`, and opening
-   a database re-parses the stored `CREATE` statements. Identity counters are recomputed on first
-   use as `max(column) + 1` until the WAL exists.
-3. `.exec`: `Eval` (`Object eval(Object[] row, Object[] params)`), expression compiler from the AST
-   with static types (`UNKNOWN` literals/parameters coerced to the other operand), three-valued
-   logic, operators `SeqScan`, `IndexScan`, `Filter`, `Project`, `Sort`, `Limit`, `Values`, then
-   joins, aggregates, `DISTINCT`, set operations. The binder and planner are one pass for now
-   (`Planner`: AST + catalog → operator tree); split them when the optimiser grows.
-4. DML with defaults, identity, `NOT NULL`/`CHECK`/unique enforcement and index maintenance.
-5. Public API: `Mimir.open(Path)`, `Database`, `Session.execute(sql, params...)`, `Result`.
-6. SQL script test runner (`src/test/resources/sql/*.test`), one script per feature.
-
-Rows are `Object[]` in this milestone. That is a deliberate first step, not the end state: the
-performance pass (milestone 8) evaluates expressions over binary tuples and removes per-row
-allocation. Record it as an ADR when the executor lands.
+1. **Index scans**: the planner never reads an index yet (indexes only enforce uniqueness). Pick
+   an index when `WHERE` has `col = value` conjuncts covering a key prefix (then ranges), keep the
+   whole predicate as a residual filter, show it in `EXPLAIN`. Entries are `key ++ tid`, so seek
+   to the encoded prefix and stop when the prefix no longer matches.
+2. **Hash join** for equality conditions (the nested loop is O(n·m)).
+3. **Subqueries in expressions**: scalar, `IN (query)`, `EXISTS` (uncorrelated first).
+4. `ON CONFLICT DO UPDATE`; CTE column lists; `INTERSECT/EXCEPT ALL`.
+5. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
+6. Scalar `Kernels` (see ADR 0005) once operators work on batches.
 
 ## Known gaps left behind on purpose
+
+- Executor: rows are `Object[]` and results are fully materialised (ADR 0006); sorts, joins and
+  aggregates are in-memory only.
+- Transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` parse but raise `0A000` until milestone 5;
+  a failing multi-row statement leaves its earlier rows in place.
+- Foreign keys are rejected (`0A000`). Identity counters are recomputed as `max(column)` after a
+  reopen. DDL is not transactional; dropped tables and indexes do not free their pages.
+- Text ordering is by code point (PostgreSQL `C` collation); no other collations.
 
 - Parser: no `CREATE/DROP SCHEMA`, `CREATE/DROP SEQUENCE`, `ALTER TABLE`, `JOIN ... USING`,
   `NATURAL JOIN`, `IS [NOT] TRUE/FALSE/DISTINCT FROM`, row constructors, `E''` strings, dollar
   quoting, three-part names, window functions. Add each with its executor support.
 
-- Storage: no meta page yet (page 0 is simply the first allocation); defined with the catalog.
 - Storage: page checksums reserved but not computed; no free-space map; B+tree nodes never merge;
   dropped objects do not return their pages. To do with vacuum (milestone 5) or later.
 - Storage: nothing is logged yet; a crash can corrupt a file until milestone 6.

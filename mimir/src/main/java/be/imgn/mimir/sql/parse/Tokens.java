@@ -1,6 +1,7 @@
 package be.imgn.mimir.sql.parse;
 
 import be.imgn.mimir.MimirException;
+import be.imgn.mimir.SqlState;
 import org.jspecify.annotations.Nullable;
 
 /** The token-level vocabulary shared by the parsers: test, accept, expect. */
@@ -8,6 +9,7 @@ final class Tokens {
 
     private final Lexer lexer;
     private int questionMarks;
+    private boolean numbered;
 
     Tokens(String sql) {
         this.lexer = new Lexer(sql);
@@ -125,7 +127,13 @@ final class Tokens {
 
     /** Consumes a parameter token and returns its one-based index. */
     int parameter() {
-        int index = lexer.kind() == TokenKind.QUESTION ? ++questionMarks : lexer.parameter();
+        boolean positional = lexer.kind() == TokenKind.QUESTION;
+        if (positional ? numbered : questionMarks > 0) {
+            throw new MimirException(
+                    SqlState.SYNTAX_ERROR, "cannot mix ? and $n parameters (position " + position() + ")");
+        }
+        numbered = !positional;
+        int index = positional ? ++questionMarks : lexer.parameter();
         lexer.advance();
         return index;
     }

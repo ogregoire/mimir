@@ -1,0 +1,101 @@
+# INSERT, UPDATE, DELETE, RETURNING, defaults and identity.
+
+statement ok
+CREATE TABLE item (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(10) NOT NULL,
+    qty INT DEFAULT 1,
+    price NUMERIC(8, 2) DEFAULT 0.5 + 0.5,
+    note TEXT
+)
+
+query
+INSERT INTO item (name) VALUES ('nut'), ('bolt') RETURNING id, name, qty, price
+----
+1|nut|1|1.00
+2|bolt|1|1.00
+
+statement count 1
+INSERT INTO item (name, qty, price) VALUES ('gear', '7', 12.345)
+
+query
+SELECT id, name, qty, price, note FROM item ORDER BY id
+----
+1|nut|1|1.00|NULL
+2|bolt|1|1.00|NULL
+3|gear|7|12.35|NULL
+
+statement count 2
+UPDATE item SET qty = qty + 10, note = name || '!' WHERE id < 3
+
+query
+UPDATE item SET price = price * 2 WHERE name = 'gear' RETURNING *
+----
+3|gear|7|24.70|NULL
+
+query
+SELECT id, qty, note FROM item ORDER BY id
+----
+1|11|nut!
+2|11|bolt!
+3|7|NULL
+
+query
+DELETE FROM item WHERE qty = 11 AND name = 'nut' RETURNING id
+----
+1
+
+statement count 0
+DELETE FROM item WHERE id = 99
+
+statement count 1
+INSERT INTO item (name) VALUES ('cog')
+
+query
+SELECT id, name FROM item ORDER BY id
+----
+2|bolt
+3|gear
+4|cog
+
+statement count 3
+INSERT INTO item (name, qty) SELECT name || '2', qty FROM item
+
+query
+SELECT count(*), sum(qty) FROM item
+----
+6|38
+
+statement ok
+INSERT INTO item (id, name) VALUES (100, 'explicit')
+
+statement count 7
+DELETE FROM item
+
+statement ok
+CREATE TABLE d (a INT DEFAULT 5, b TEXT DEFAULT 'x')
+
+statement ok
+INSERT INTO d DEFAULT VALUES
+
+query
+SELECT * FROM d
+----
+5|x
+
+statement ok
+TRUNCATE TABLE d
+
+query
+SELECT count(*) FROM d
+----
+0
+
+statement error 42601
+INSERT INTO d VALUES (1, 'a', 3)
+
+statement error 42703
+INSERT INTO d (zzz) VALUES (1)
+
+statement error 42703
+UPDATE d SET zzz = 1

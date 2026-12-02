@@ -1,0 +1,123 @@
+# Joins, derived tables, common table expressions and set operations.
+
+statement ok
+CREATE TABLE dept (id INT PRIMARY KEY, name TEXT)
+
+statement ok
+CREATE TABLE emp (id INT PRIMARY KEY, name TEXT, dept_id INT, boss INT)
+
+statement ok
+INSERT INTO dept VALUES (1, 'eng'), (2, 'ops'), (3, 'empty')
+
+statement ok
+INSERT INTO emp VALUES (1, 'ann', 1, NULL), (2, 'bob', 1, 1), (3, 'cy', 2, 1), (4, 'di', NULL, 3)
+
+query
+SELECT e.name, d.name FROM emp e JOIN dept d ON e.dept_id = d.id ORDER BY e.id
+----
+ann|eng
+bob|eng
+cy|ops
+
+query
+SELECT e.name, d.name FROM emp e LEFT JOIN dept d ON e.dept_id = d.id ORDER BY e.id
+----
+ann|eng
+bob|eng
+cy|ops
+di|NULL
+
+query
+SELECT e.name, d.name FROM emp e RIGHT OUTER JOIN dept d ON e.dept_id = d.id ORDER BY d.id, e.id
+----
+ann|eng
+bob|eng
+cy|ops
+NULL|empty
+
+query
+SELECT e.name, d.name FROM emp e FULL JOIN dept d ON e.dept_id = d.id ORDER BY e.id NULLS LAST
+----
+ann|eng
+bob|eng
+cy|ops
+di|NULL
+NULL|empty
+
+query
+SELECT count(*) FROM emp CROSS JOIN dept
+----
+12
+
+query
+SELECT count(*) FROM emp, dept WHERE emp.dept_id = dept.id AND dept.name = 'eng'
+----
+2
+
+query
+SELECT e.name, b.name AS boss, d.name FROM emp e JOIN emp b ON e.boss = b.id LEFT JOIN dept d ON d.id = e.dept_id ORDER BY e.id
+----
+bob|ann|eng
+cy|ann|ops
+di|cy|NULL
+
+query
+SELECT d.name, count(e.id) FROM dept d LEFT JOIN emp e ON e.dept_id = d.id GROUP BY d.name ORDER BY d.name
+----
+empty|0
+eng|2
+ops|1
+
+query
+SELECT s.n, s.total FROM (SELECT dept_id AS n, count(*) AS total FROM emp GROUP BY dept_id) s WHERE s.n IS NOT NULL ORDER BY s.n
+----
+1|2
+2|1
+
+query
+WITH big AS (SELECT * FROM emp WHERE id > 1), named AS (SELECT name FROM big)
+SELECT name FROM named ORDER BY name DESC LIMIT 2
+----
+di
+cy
+
+query
+SELECT name FROM emp WHERE id < 3 UNION SELECT name FROM dept WHERE id = 1 UNION SELECT 'ann' ORDER BY name
+----
+ann
+bob
+eng
+
+query
+SELECT dept_id FROM emp UNION ALL SELECT id FROM dept ORDER BY 1 NULLS FIRST LIMIT 4
+----
+NULL
+1
+1
+1
+
+query
+SELECT id FROM dept INTERSECT SELECT dept_id FROM emp ORDER BY id
+----
+1
+2
+
+query
+SELECT id FROM dept EXCEPT SELECT dept_id FROM emp
+----
+3
+
+query
+VALUES (1, 'a'), (2, 'b') ORDER BY 1 DESC
+----
+2|b
+1|a
+
+statement error 42702
+SELECT id FROM emp JOIN dept ON emp.dept_id = dept.id
+
+statement error 42601
+SELECT 1 UNION SELECT 1, 2
+
+statement error 42601
+SELECT * FROM (SELECT 1)

@@ -1,0 +1,118 @@
+package be.imgn.mimir.engine;
+
+import be.imgn.mimir.Database;
+import be.imgn.mimir.MimirException;
+import be.imgn.mimir.Result;
+import be.imgn.mimir.Session;
+import be.imgn.mimir.SqlState;
+import be.imgn.mimir.catalog.Catalog;
+import be.imgn.mimir.exec.Executor;
+import be.imgn.mimir.exec.Outcome;
+import be.imgn.mimir.sql.ast.Statement;
+import be.imgn.mimir.sql.parse.SqlParser;
+import be.imgn.mimir.storage.BufferPool;
+import be.imgn.mimir.storage.FilePageStore;
+import be.imgn.mimir.storage.WriteBarrier;
+import be.imgn.mimir.type.Values;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * An embedded database.
+ *
+ * <p>Until transactions exist, statements are isolated by one database-wide lock: readers share it, writers hold it
+ * exclusively, and every statement commits on its own.
+ */
+public final class Engine implements Database {
+
+    private static final String DATA_FILE = "data.mimir";
+    private static final int DEFAULT_FRAMES = 4096;
+
+    private final FilePageStore store;
+    private final BufferPool pool;
+    private final Executor executor;
+    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private volatile boolean closed;
+
+    private Engine(FilePageStore store, BufferPool pool, Executor executor) {
+        this.store = store;
+        this.pool = pool;
+        this.executor = executor;
+    }
+
+    /**
+     * Opens or creates the database in a directory.
+     *
+     * @param directory the database directory
+     * @return the open database
+     * @throws MimirException if the directory cannot be created or does not hold a valid database
+     */
+    public static Engine open(Path directory) {
+        try {
+            Files.createDirectories(directory);
+        } catch (IOException e) {
+            throw new MimirException(SqlState.IO_ERROR, "cannot create database directory " + directory, e);
+        }
+        FilePageStore store = FilePageStore.open(directory.resolve(DATA_FILE));
+        BufferPool pool = new BufferPool(store, DEFAULT_FRAMES, WriteBarrier.NONE);
+        try {
+            Catalog catalog = Catalog.open(pool, store.pageCount());
+            return new Engine(store, pool, new Executor(catalog));
+        } catch (MimirException e) {
+            store.close();
+            throw e;
+        }
+    }
+
+    @Override
+    public Session connect() {
+        requireOpen();
+        return new EngineSession(this);
+    }
+
+    @Override
+    public void close() {
+        lock.writeLock().lock();
+        try {
+            if (!closed) {
+                closed = true;
+                pool.close();
+                store.close();
+            }
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    Result execute(String sql, @Nullable Object[] parameters) {
+        Statement statement = SqlParser.parse(sql);
+        Object[] values = new Object[parameters.length];
+        for (int i = 0; i < values.length; i++) {
+            try {
+                values[i] = Values.normalize(parameters[i]);
+            } catch (IllegalArgumentException e) {
+                throw new MimirException(
+                        SqlState.DATATYPE_MISMATCH, "parameter $" + (i + 1) + ": " + e.getMessage(), e);
+            }
+        }
+        Lock held = Executor.isReadOnly(statement) ? lock.readLock() : lock.writeLock();
+        held.lock();
+        try {
+            requireOpen();
+            Outcome outcome = executor.execute(statement, sql, values);
+            return new MaterializedResult(outcome);
+        } finally {
+            held.unlock();
+        }
+    }
+
+    private void requireOpen() {
+        if (closed) {
+            throw new MimirException(SqlState.CONNECTION_DOES_NOT_EXIST, "the database is closed");
+        }
+    }
+}

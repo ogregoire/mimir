@@ -6,9 +6,29 @@ scripts pass. Error codes are PostgreSQL SQLSTATEs.
 
 ## Supported
 
-Nothing executes yet.
+Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 
-## Parsed (syntax accepted, execution pending)
+- **Types**: `BOOLEAN`, `SMALLINT`, `INTEGER`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `NUMERIC(p, s)`,
+  `TEXT`/`VARCHAR(n)`, `BYTEA`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID`; `SERIAL`/`BIGSERIAL`.
+- **DDL**: `CREATE TABLE [IF NOT EXISTS]` with `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `CHECK`,
+  identity columns; `DROP TABLE [IF EXISTS]`; `CREATE [UNIQUE] INDEX [IF NOT EXISTS]`, `DROP INDEX [IF EXISTS]`.
+- **DML**: `INSERT ... VALUES | query | DEFAULT VALUES`, `ON CONFLICT DO NOTHING`, `UPDATE`, `DELETE`,
+  `TRUNCATE`, all with `RETURNING`.
+- **Queries**: `SELECT [DISTINCT]`, `WHERE`, joins (`INNER`, `LEFT`, `RIGHT`, `FULL`, `CROSS`, comma),
+  `GROUP BY`, `HAVING`, `ORDER BY` (expressions, output names, ordinals, `NULLS FIRST/LAST`),
+  `LIMIT`/`OFFSET`, `UNION [ALL]`, `INTERSECT`, `EXCEPT`, `VALUES`, derived tables, non-recursive `WITH`.
+- **Expressions**: arithmetic, `||`, comparisons, `AND/OR/NOT` with three-valued logic, `IS [NOT] NULL`,
+  `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE/ILIKE` (escape `\`), `CASE`, `CAST`/`::`, parameters.
+- **Functions**: `coalesce`, `nullif`, `greatest`, `least`, `lower`, `upper`, `length`/`char_length`,
+  `trim`/`ltrim`/`rtrim`, `substr`/`substring`, `replace`, `abs`, `round`, `floor`, `ceil`/`ceiling`,
+  `sqrt`, `now`.
+- **Aggregates**: `count(*)`, `count`, `sum`, `avg`, `min`, `max`, each with `DISTINCT`.
+- `EXPLAIN query`.
+
+## Parsed only (raise `0A000` when executed)
+
+Subqueries in expressions, `ON CONFLICT DO UPDATE`, foreign keys, CTE column lists,
+`INTERSECT ALL`/`EXCEPT ALL`, transaction control. The full grammar the parser accepts:
 
 - Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,
   `UNION/INTERSECT/EXCEPT [ALL]` (`INTERSECT` binds tighter), `ORDER BY ... [ASC|DESC] [NULLS FIRST|LAST]`,
@@ -59,6 +79,13 @@ Window functions, recursive CTEs, views, triggers, stored procedures, JSON, arra
 - `FLOAT` is `DOUBLE PRECISION` regardless of a precision argument.
 - A numeric literal with an exponent (`1e5`) is `NUMERIC`, as in PostgreSQL.
 - Syntax errors report a character position instead of PostgreSQL's separate `LINE`/caret output.
+- `?` is accepted as a positional parameter (for JDBC); `?` and `$n` cannot be mixed in a statement.
+- Text compares and sorts by code point (the `C` collation); there are no other collations.
+- `sum` of integers is `BIGINT` (PostgreSQL widens `sum(bigint)` to `numeric`); overflow raises `22003`.
+- `NUMERIC` division and `avg` keep 16 decimal places.
+- Booleans print as `true`/`false` when cast to text.
+- `TIMESTAMPTZ` values are held in UTC and printed with a `+00` offset; there is no session time zone.
+- Error messages follow PostgreSQL's wording where practical, but only the SQLSTATE is contractual.
 
 ## Decisions log
 

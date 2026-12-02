@@ -9,6 +9,9 @@ public final class SqlState {
     /** The requested feature is not supported. */
     public static final String FEATURE_NOT_SUPPORTED = "0A000";
 
+    /** The session or database is closed. */
+    public static final String CONNECTION_DOES_NOT_EXIST = "08003";
+
     /** A string is too long for its column. */
     public static final String STRING_TOO_LONG = "22001";
 

@@ -1,0 +1,80 @@
+# Aggregates, GROUP BY, HAVING, DISTINCT.
+
+statement ok
+CREATE TABLE sale (region TEXT, product TEXT, qty INT, price NUMERIC(8, 2), ratio DOUBLE PRECISION)
+
+statement ok
+INSERT INTO sale VALUES
+    ('north', 'nut', 10, 1.50, 0.5),
+    ('north', 'bolt', 5, 2.00, 1.5),
+    ('south', 'nut', 7, 1.50, NULL),
+    ('south', 'nut', 3, 1.75, 2.0),
+    ('west', NULL, NULL, NULL, NULL)
+
+query
+SELECT count(*), count(qty), sum(qty), min(qty), max(qty), avg(qty), sum(price), min(product), max(ratio), avg(ratio) FROM sale
+----
+5|4|25|3|10|6.2500000000000000|6.75|bolt|2.0|1.3333333333333333
+
+query
+SELECT region, count(*), sum(qty * price) FROM sale GROUP BY region ORDER BY region
+----
+north|2|25.00
+south|2|15.75
+west|1|NULL
+
+query
+SELECT region, product, sum(qty) AS total FROM sale GROUP BY region, product HAVING sum(qty) >= 10 ORDER BY total DESC, region
+----
+north|nut|10
+south|nut|10
+
+query
+SELECT upper(region) || '!', sum(qty) + 1 FROM sale GROUP BY region ORDER BY sum(qty) DESC NULLS LAST
+----
+NORTH!|16
+SOUTH!|11
+WEST!|NULL
+
+query
+SELECT count(DISTINCT product), count(DISTINCT region), sum(DISTINCT price) FROM sale
+----
+2|3|5.25
+
+query
+SELECT DISTINCT product FROM sale ORDER BY product
+----
+bolt
+nut
+NULL
+
+query
+SELECT DISTINCT region, product FROM sale WHERE qty > 4 ORDER BY 1, 2
+----
+north|bolt
+north|nut
+south|nut
+
+query
+SELECT count(*), sum(qty), max(qty) FROM sale WHERE region = 'nowhere'
+----
+0|NULL|NULL
+
+query
+SELECT region FROM sale GROUP BY region HAVING count(*) > 1 ORDER BY region
+----
+north
+south
+
+query
+SELECT count(*) FROM sale HAVING count(*) > 100
+----
+
+statement error 42803
+SELECT region, product FROM sale GROUP BY region
+
+statement error 42803
+SELECT * FROM sale WHERE sum(qty) > 1
+
+statement error 42883
+SELECT sum(region) FROM sale

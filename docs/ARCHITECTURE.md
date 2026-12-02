@@ -12,20 +12,20 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 
 | Package | Responsibility |
 |---|---|
-| `be.imgn.mimir` | Public API: `Mimir.open(config)` → `Database` → `Session` → `PreparedQuery` → `Cursor`; `MimirException` + `SqlState` (exist). |
+| `be.imgn.mimir` | Public API (exists): `Mimir.open(Path)` → `Database` → `Session.execute(sql, params…)` → `Result`; `DataType`/`TypeKind` for metadata; `MimirException` + `SqlState`. `PreparedQuery` is planned. |
+| `.engine` | Embedded implementation of the API (exists): `Engine`, `EngineSession`, `MaterializedResult`. |
 | `.sql.ast` | AST: sealed interfaces of records (exists). |
 | `.sql.parse` | Hand-written lexer and recursive-descent/Pratt parser, table-driven (exists). Entry point `SqlParser`. |
-| `.sql.bind` | Name resolution, type checking, coercion → logical plan. |
-| `.plan` | Rule-based optimiser → physical plan; plan cache keyed by SQL text. |
-| `.exec` | Pull-based operators over reusable row buffers; compiled expressions. |
+| `.exec` | Exists: `ExprCompiler` (typed closures), `Planner` (binding + planning in one pass), `Operators`, `Aggregates`, `Functions`, `Modifier` (DML), `TableWriter` (rows + index maintenance), `Executor` (statement dispatch). |
+| `.sql.bind`, `.plan` | Planned split of `Planner` into binder and rule-based optimiser, with a plan cache keyed by SQL text. |
 | `.exec.kernel` | `Kernels` batch primitives: `ScalarKernels` and `VectorKernels`. |
-| `.type` | SQL types (`DataType`, `TypeKind` exist) and the binary row codec. |
-| `.catalog` | Schemas, tables, columns, indexes, sequences, stored in system tables. |
+| `.type` | Exists: `Values` (runtime representation), `Casts`, `RowCodec` (stored rows), `KeyCodec` (byte-comparable index keys). |
+| `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
 | `.tx` | MVCC (PostgreSQL-style `xmin`/`xmax`), snapshots, isolation, vacuum. |
 | `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file, B+tree (exist); free-space map (planned). |
 | `.wal` | `Wal` SPI, redo log, group commit, checkpoints, recovery. |
 
-Dependencies point downwards only: `sql` → `plan` → `exec` → `catalog`/`tx` → `storage`/`wal`.
+Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, `type`, `storage`; `tx` and `wal` will sit between `exec` and `storage`.
 
 ## Extension points
 
@@ -95,9 +95,35 @@ cell. Leaves are chained through `link`. The root page never moves: when it spli
 moves to a new page and the root becomes their parent. A rightmost leaf splits at its end so
 ascending inserts fill pages completely. Empty nodes are not merged or freed yet.
 
+### Meta page and catalog (`catalog.Catalog`) — implemented
+
+Page 0 is the meta page (type 4). After the page header: magic `MIMIRDB\x01` (8 bytes), format
+version (4 bytes, padded to 8), head page of the catalog heap (8 bytes). The catalog heap holds one
+row per object, encoded with `RowCodec` as `(kind TEXT, name TEXT, root BIGINT, sql TEXT)`: kind is
+`table` or `index`, root is the heap head or B+tree root, and sql is the `CREATE` statement, parsed
+again when the database is opened. Indexes implied by `PRIMARY KEY`/`UNIQUE` are stored as
+generated `CREATE UNIQUE INDEX` rows named `<table>_pkey` and `<table>_<columns>_key`.
+
+### Row (`type.RowCodec`) — implemented
+
+Null bitmap (one bit per column, set = null), then the non-null fields in column order:
+`BOOLEAN` 1 byte; `SMALLINT` 2; `INTEGER` 4; `BIGINT` 8; `REAL` 4; `DOUBLE` 8; `DATE` 4 (epoch day);
+`TIME` 8 (nanosecond of day); `TIMESTAMP`/`TIMESTAMPTZ` 8 (microseconds since the epoch, UTC);
+`UUID` 16; `TEXT`/`BYTEA` 4-byte length + bytes; `NUMERIC` 4-byte scale + 4-byte length + unscaled
+two's-complement bytes. The transaction layer will put its tuple header in front.
+
+### Index entry (`type.KeyCodec`) — implemented
+
+Key = for each indexed column a marker byte (`0x01` value, `0xFF` null: nulls sort last) and the
+value: integers, dates and times as 8 big-endian bytes with the sign bit flipped; floating point
+as transformed IEEE bits; `NUMERIC` as sign byte (`0x40` negative, `0x80` zero, `0xC0` positive),
+8-byte exponent and ASCII digits ending in `0x00`, inverted when negative; text and bytes with
+`0x00` → `0x00 0xFF` and terminator `0x00 0x00`; `UUID` as two sign-flipped longs. A `DESC` column
+has its bytes inverted. The stored B+tree key is that key followed by the 8-byte big-endian tuple
+id, and the value is the tuple id, so equal keys can coexist; uniqueness is checked by a prefix seek.
+
 ### Not yet defined
 
-- Meta page (magic, format version, catalog roots) — with the catalog.
 - Tuple header (`xmin`, `xmax`, flags, null bitmap) — with transactions.
 - WAL record format — with durability.
 

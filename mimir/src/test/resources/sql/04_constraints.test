@@ -1,0 +1,86 @@
+# NOT NULL, PRIMARY KEY, UNIQUE, CHECK and type limits.
+
+statement ok
+CREATE TABLE account (
+    id INT PRIMARY KEY,
+    email VARCHAR(20) UNIQUE,
+    balance NUMERIC(6, 2) NOT NULL CHECK (balance >= 0),
+    kind SMALLINT,
+    CONSTRAINT kind_range CHECK (kind BETWEEN 1 AND 3),
+    UNIQUE (kind, balance)
+)
+
+statement ok
+INSERT INTO account VALUES (1, 'a@x.org', 10, 1), (2, 'b@x.org', 20, NULL), (3, NULL, 30, NULL), (4, NULL, 30, NULL)
+
+statement error 23505
+INSERT INTO account VALUES (1, 'c@x.org', 1, 2)
+
+statement error 23505
+INSERT INTO account VALUES (5, 'a@x.org', 1, 2)
+
+statement error 23505
+INSERT INTO account VALUES (5, 'e@x.org', 10.00, 1)
+
+statement error 23502
+INSERT INTO account VALUES (NULL, 'e@x.org', 1, 1)
+
+statement error 23502
+INSERT INTO account (id, email) VALUES (5, 'e@x.org')
+
+statement error 23514
+INSERT INTO account VALUES (5, 'e@x.org', -1, 1)
+
+statement error 23514
+INSERT INTO account VALUES (5, 'e@x.org', 1, 4)
+
+statement error 22001
+INSERT INTO account VALUES (5, 'this-address-is-far-too-long@x.org', 1, 1)
+
+statement error 22003
+INSERT INTO account VALUES (5, 'e@x.org', 12345.67, 1)
+
+statement error 22003
+INSERT INTO account VALUES (5, 'e@x.org', 1, 40000)
+
+statement error 23505
+UPDATE account SET id = 2 WHERE id = 1
+
+statement error 23514
+UPDATE account SET balance = balance - 100 WHERE id = 1
+
+statement count 1
+UPDATE account SET email = 'a@x.org', balance = 11 WHERE id = 1
+
+statement count 1
+INSERT INTO account VALUES (1, 'dup', 1, 1), (6, 'f@x.org', 1, 1) ON CONFLICT DO NOTHING
+
+query
+SELECT id, email, balance, kind FROM account ORDER BY id
+----
+1|a@x.org|11.00|1
+2|b@x.org|20.00|NULL
+3|NULL|30.00|NULL
+4|NULL|30.00|NULL
+6|f@x.org|1.00|1
+
+statement ok
+DELETE FROM account WHERE id = 2
+
+statement ok
+INSERT INTO account VALUES (2, 'b@x.org', 20, 2)
+
+statement error 42P16
+CREATE TABLE two_keys (a INT PRIMARY KEY, b INT PRIMARY KEY)
+
+statement error 42701
+CREATE TABLE twice (a INT, a TEXT)
+
+statement error 0A000
+CREATE TABLE child (a INT REFERENCES account (id))
+
+statement error 42703
+CREATE TABLE bad_check (a INT CHECK (b > 0))
+
+statement ok
+CREATE TABLE bad_check (a INT CHECK (a > 0))

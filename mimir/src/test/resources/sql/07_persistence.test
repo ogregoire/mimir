@@ -1,0 +1,74 @@
+# Data, constraints and indexes survive closing and reopening the database.
+
+statement ok
+CREATE TABLE note (id BIGSERIAL PRIMARY KEY, body TEXT NOT NULL, tag VARCHAR(8) DEFAULT 'none', at TIMESTAMP, n NUMERIC(10, 3))
+
+statement ok
+CREATE INDEX note_tag ON note (tag, id DESC)
+
+statement ok
+INSERT INTO note (body, at, n) VALUES ('first', '2026-12-01 08:30:00', 1.5), ('second', NULL, NULL)
+
+statement ok
+INSERT INTO note (body, tag) SELECT body || ' copy', 'dup' FROM note
+
+statement ok
+CREATE TABLE gone (a INT)
+
+statement ok
+DROP TABLE gone
+
+reopen
+
+query
+SELECT id, body, tag, at, n FROM note ORDER BY id
+----
+1|first|none|2026-12-01 08:30:00|1.500
+2|second|none|NULL|NULL
+3|first copy|dup|NULL|NULL
+4|second copy|dup|NULL|NULL
+
+statement error 42P01
+SELECT * FROM gone
+
+statement error 23505
+INSERT INTO note (id, body) VALUES (2, 'clash')
+
+# As in PostgreSQL, a failed insert still consumes an identity value.
+statement error 23502
+INSERT INTO note (body) VALUES (NULL)
+
+query
+INSERT INTO note (body) VALUES ('after reopen') RETURNING id, tag
+----
+6|none
+
+statement error 42P07
+CREATE INDEX note_tag ON note (body)
+
+statement ok
+DROP INDEX note_tag
+
+reopen
+
+statement ok
+CREATE UNIQUE INDEX note_body ON note (body)
+
+statement error 23505
+INSERT INTO note (body) VALUES ('first')
+
+statement error 23505
+CREATE UNIQUE INDEX note_tag ON note (tag)
+
+statement ok
+CREATE INDEX note_tag ON note (tag)
+
+reopen
+
+query
+SELECT count(*), max(id) FROM note
+----
+5|6
+
+statement error 23505
+INSERT INTO note (body) VALUES ('second')

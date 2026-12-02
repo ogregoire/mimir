@@ -110,11 +110,11 @@ final class Functions {
         if (args.isEmpty()) {
             throw undefined(name, args);
         }
-        DataType type = args.get(0).type();
+        DataType type = ExprCompiler.UNKNOWN;
         for (Typed arg : args) {
-            type = ExprCompiler.common(type, arg.type());
+            type = ExprCompiler.commonResult(type, arg.type());
         }
-        return type;
+        return type.kind() == TypeKind.UNKNOWN ? ExprCompiler.TEXT : type;
     }
 
     private static Eval[] coerceAll(List<Typed> args, DataType type) {

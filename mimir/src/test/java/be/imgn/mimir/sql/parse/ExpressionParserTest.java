@@ -99,7 +99,7 @@ class ExpressionParserTest {
         assertThat(expr("t.a")).isEqualTo(new Expr.Column("t", "a"));
         assertThat(expr("Foo")).isEqualTo(col("foo"));
         assertThat(expr("\"Foo\"\"Bar\"")).isEqualTo(col("Foo\"Bar"));
-        assertThat(expr("$2 + ?")).isEqualTo(bin(ADD, new Expr.Param(2), new Expr.Param(1)));
+        assertThat(expr("$2 + $1")).isEqualTo(bin(ADD, new Expr.Param(2), new Expr.Param(1)));
         assertThat(expr("EXISTS (SELECT 1)")).isInstanceOf(Expr.Exists.class);
         assertThat(expr("(SELECT 1)")).isInstanceOf(Expr.Subquery.class);
         assertThat(expr("a IN (SELECT 1)")).isInstanceOf(Expr.InQuery.class);

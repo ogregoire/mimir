@@ -379,7 +379,8 @@ final class ExprCompiler {
         return new Typed((row, p) -> evalCase(tests, values, fallback, row, p), type, false);
     }
 
-    private static DataType commonResult(DataType current, DataType next) {
+    /** Like {@link #common}, but an unknown type gives way instead of becoming text. */
+    static DataType commonResult(DataType current, DataType next) {
         if (current.kind() == TypeKind.UNKNOWN) {
             return next;
         }
