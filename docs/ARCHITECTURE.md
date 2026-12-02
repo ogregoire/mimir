@@ -174,7 +174,22 @@ id, and the value is the tuple id, so equal keys can coexist; uniqueness is chec
 - A buffer pool must have more frames than the deepest latch chain of all concurrent operations
   (tree height + 2 per thread); otherwise `53000` is raised.
 
-## Invariants *(planned, to be made precise with the code)*
+## Invariants
+
+Implemented:
+
+- A version is visible to a snapshot if the snapshot counts `xmin` as committed — it had ended when
+  the snapshot was taken — and not `xmax`; for the snapshot's own transaction, if an earlier command
+  created it and no earlier command deleted it (`Snapshot.sees`).
+- A transaction id that is not in progress is committed. A transaction that rolls back removes
+  its versions and clears its marks before it ends (ADR 0010).
+- Table rows are read only through a `Snapshot`, except by code that must see every stored
+  version: building an index, seeding an identity counter, vacuum.
+- A version whose `xmax` is below the vacuum horizon is never touched again by a writer and is
+  seen by no snapshot; only then may it be removed.
+- The pages of dropped tables and indexes are never reused: open results and undo logs may still
+  refer to them (ADR 0009).
+
+Planned:
 
 - WAL before data: a dirty page is written only after the log covering its LSN is durable.
-- A tuple is visible to a snapshot if `xmin` committed before the snapshot and `xmax` did not.

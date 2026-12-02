@@ -8,7 +8,7 @@ Read this first when resuming. Update it in the same commit as the work it descr
 - [x] **2. Storage** — `PageStore` SPI + `FilePageStore`, buffer pool, slotted pages, heap file, B+tree.
 - [x] **3. SQL front-end** — type descriptors, lexer, AST, parser. (The binder moved to milestone 4.)
 - [x] **4. Execution** — catalog, planner, operators, expressions; SQL end to end, autocommit.
-- [ ] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
+- [x] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
 - [ ] **6. Durability** — WAL, group commit, checkpoints, crash recovery, persistent catalog.
 - [ ] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
 - [ ] **8. Performance pass** — benchmark harness, batch operators, scalar `Kernels` and `VectorKernels`
@@ -20,28 +20,24 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 - Network server and remote `Session` for the JDBC driver.
 - Window functions, recursive CTEs, views, triggers, procedures, JSON, arrays.
 
-## Current milestone: 5. Transactions
+## Current milestone: 6. Durability
 
-Plan (design in ADR 0002; details are recorded in ADR 0010 as they land). Steps, in order, one
-commit each:
+Not started. To plan when resuming: WAL record format and `Wal` SPI (`FileWal`), `WriteBarrier`
+hook (WAL before data), group commit, checkpoints, crash recovery. ADR 0010 lists what recovery
+changes in the transaction layer: commits must be logged, and the versions of transactions that
+did not commit must be undone or ignored after a crash. The catalog heap is unversioned and DDL
+is not transactional; decide whether that survives recovery.
 
-1. [x] `tx` core: `TxManager`, `Transaction` (undo log, savepoints, waits), `Snapshot`,
-   `TupleHeader`.
-2. [x] `ExecContext` (parameters + snapshot) handed to `Operator.open`; one transaction per statement.
-3. [x] Versioned rows under the existing lock: tuple header, visibility in scans, version-aware unique checks,
-   statement atomicity by undo, format version 2 (`nextXid` in the meta page).
-4. [x] Concurrency: schema lock instead of the database lock, row-conflict waits, deadlock
-   detection, statement restart under READ COMMITTED, per-table key lock for unique checks.
-5. [x] Explicit transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`/`RELEASE`,
-   `SET TRANSACTION`, isolation levels, failed state, rollback of open work on close; two-session
-   SQL scripts.
-6. [x] Streaming results (ADR 0009, supersedes ADR 0008).
-7. [x] Vacuum: dead-version removal, `VACUUM`, automatic trigger, reuse of freed heap space.
-8. [ ] Docs: ADR 0010, `SQL.md`, `ARCHITECTURE.md`.
+## Milestone 5 as delivered
 
-Agreed deviations from PostgreSQL: DDL is not transactional (rejected inside a transaction block);
-READ COMMITTED restarts a statement on a write conflict instead of re-checking the row;
-`SERIALIZABLE` is rejected; without a WAL, rollback physically undoes changes.
+Multi-versioning as in ADR 0002, refined by ADR 0010: versions with `xmin`/`xmax`/`cmin`/`cmax`
+headers (`tx.TupleHeader`), snapshots (`tx.Snapshot`), `TxManager` (ids in progress, waits with
+deadlock detection, vacuum horizon), physical undo instead of a commit log. Statements run
+concurrently under a shared schema lock; READ COMMITTED and REPEATABLE READ; transaction blocks
+with savepoints and PostgreSQL's failed state (`engine.EngineSession`); streaming query results
+(ADR 0009); `VACUUM` and automatic vacuum with reuse of heap space (`exec.Vacuum`). Deviations
+from PostgreSQL are listed in `SQL.md`. Tests: `11_versions.test`, `12_transactions.test`,
+`13_vacuum.test` (scripts can switch between named sessions), `ConcurrencyTest`, `TxManagerTest`.
 
 ## Milestone 4 as delivered
 
@@ -81,7 +77,11 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 - Storage: page checksums reserved but not computed; B+tree nodes never merge and empty leaves
   are not freed, so an index on an ever-increasing column grows although vacuum empties its old
   leaves; dropped objects do not return their pages.
-- Storage: nothing is logged yet; a crash can corrupt a file until milestone 6.
+- Storage: nothing is logged yet; a crash can corrupt a file until milestone 6, and after a crash
+  the row versions of transactions that had not committed would count as committed.
+- Transactions: inserts into a table with unique indexes are serialised by one lock per table;
+  the undo log of a transaction is held in memory; no `SERIALIZABLE`, no `SELECT ... FOR UPDATE`,
+  no lock or statement timeouts (ADR 0010).
 - `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 8.
 
 ## Open questions for the user
