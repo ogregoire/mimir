@@ -29,7 +29,7 @@ page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commi
    page initialisation marks its frame dirty under the latch, `BufferPool.flush` waits for
    evictions in flight, a torn file size is rounded down, pages can be overwritten without
    being read.
-2. [ ] `wal` core: `Wal` SPI and `FileWal` (16 MB segments, CRC-framed records, written/forced
+2. [x] `wal` core: `Wal` SPI and `FileWal` (16 MB segments, CRC-framed records, written/forced
    watermarks, group commit, torn tails).
 3. [ ] Page journal: every exclusive latch section logs the bytes it changed (a full page image
    for the first change after a checkpoint) and stamps the page LSN; the write barrier forces

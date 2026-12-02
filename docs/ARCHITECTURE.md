@@ -23,7 +23,7 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
 | `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions). |
 | `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file with an in-memory list of pages to refill, B+tree (exist). |
-| `.wal` | `Wal` SPI, redo log, group commit, checkpoints, recovery. |
+| `.wal` | Exists: `Wal` SPI, `FileWal` (segments, CRC-framed records, group commit). Planned: page journal, checkpoints, recovery. |
 
 Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, `type`, `storage`; `tx` and `wal` will sit between `exec` and `storage`.
 
@@ -136,9 +136,17 @@ as transformed IEEE bits; `NUMERIC` as sign byte (`0x40` negative, `0x80` zero, 
 has its bytes inverted. The stored B+tree key is that key followed by the 8-byte big-endian tuple
 id, and the value is the tuple id, so equal keys can coexist; uniqueness is checked by a prefix seek.
 
+### Log (`wal.FileWal`) — implemented
+
+Directory `wal/`, segment files `<12-digit number>.wal` of 16 MB, numbered from 1. An LSN is
+`segment number × segment size + offset`; it only grows and 0 is never valid. A record is its
+payload length (4 bytes, big-endian), the CRC32C of the payload (4 bytes) and the payload. A record
+never crosses a segment: the unused rest of a segment is zeros. The log ends at the first record
+whose length or checksum is wrong; on open, everything after that point is cut off.
+
 ### Not yet defined
 
-- WAL record format — with durability.
+- The content of WAL records — with the page journal and recovery.
 
 ## Concurrency above the storage layer — implemented
 
