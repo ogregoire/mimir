@@ -12,6 +12,15 @@ public final class SqlState {
     /** The statement is not valid SQL. */
     public static final String SYNTAX_ERROR = "42601";
 
+    /** A resource such as the buffer pool is exhausted. */
+    public static final String INSUFFICIENT_RESOURCES = "53000";
+
+    /** An I/O operation on the underlying storage failed. */
+    public static final String IO_ERROR = "58030";
+
+    /** Stored data does not have the expected structure. */
+    public static final String DATA_CORRUPTED = "XX001";
+
     /** An unexpected internal failure. */
     public static final String INTERNAL_ERROR = "XX000";
 

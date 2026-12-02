@@ -8,9 +8,12 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 ## Toolchain
 
 - JDK 25 and Maven ≥ 3.10 are required (enforced by the parent POM). Always build with `./mvnw`.
-- In a fresh cloud container without JDK 25:
-  `mkdir -p /opt/jdk && curl -fsSL https://download.oracle.com/java/25/latest/jdk-25_linux-x64_bin.tar.gz | tar xz -C /opt/jdk`
-  then `export JAVA_HOME=$(echo /opt/jdk/jdk-25*)`.
+- The cloud image ships JDK 21 with `JAVA_HOME` set to it. The environment's setup script installs
+  JDK 25 under `/opt/jdk/25` and writes `JAVA_HOME=/opt/jdk/25` to `/etc/mavenrc`, which `./mvnw` reads.
+  If `./mvnw -v` does not report Java 25, redo that by hand:
+  `mkdir -p /opt/jdk && curl -fsSL https://download.oracle.com/java/25/latest/jdk-25_linux-x64_bin.tar.gz | tar xz -C /opt/jdk`,
+  `ln -sfn /opt/jdk/jdk-25* /opt/jdk/25`, `echo JAVA_HOME=/opt/jdk/25 > /etc/mavenrc`.
+- Maven Central sometimes answers 429 to this container; wait and retry, do not change repositories.
 
 ## Commands
 
