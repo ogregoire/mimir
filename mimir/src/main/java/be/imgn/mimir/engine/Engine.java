@@ -6,12 +6,17 @@ import be.imgn.mimir.Result;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.catalog.Catalog;
+import be.imgn.mimir.exec.ExecContext;
 import be.imgn.mimir.exec.Executor;
 import be.imgn.mimir.exec.Prepared;
 import be.imgn.mimir.sql.parse.SqlParser;
 import be.imgn.mimir.storage.BufferPool;
 import be.imgn.mimir.storage.FilePageStore;
 import be.imgn.mimir.storage.WriteBarrier;
+import be.imgn.mimir.tx.Isolation;
+import be.imgn.mimir.tx.Snapshot;
+import be.imgn.mimir.tx.Transaction;
+import be.imgn.mimir.tx.TxManager;
 import be.imgn.mimir.type.Values;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -35,6 +40,7 @@ public final class Engine implements Database {
     private final BufferPool pool;
     private final Executor executor;
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private final TxManager transactions = new TxManager(TxManager.FIRST_XID);
     private volatile boolean closed;
 
     private Engine(FilePageStore store, BufferPool pool, Executor executor) {
@@ -106,10 +112,16 @@ public final class Engine implements Database {
         }
         Lock held = prepared.readOnly() ? lock.readLock() : lock.writeLock();
         held.lock();
+        Transaction transaction = transactions.begin(Isolation.READ_COMMITTED);
+        Snapshot snapshot = transaction.nextCommand();
         try {
             requireOpen();
-            return new MaterializedResult(prepared.execute(values));
+            Result result = new MaterializedResult(prepared.execute(new ExecContext(values, snapshot)));
+            transaction.commit();
+            return result;
         } finally {
+            transaction.rollback();
+            transaction.release(snapshot);
             held.unlock();
         }
     }

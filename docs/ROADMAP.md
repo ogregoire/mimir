@@ -27,8 +27,8 @@ commit each:
 
 1. [x] `tx` core: `TxManager`, `Transaction` (undo log, savepoints, waits), `Snapshot`,
    `TupleHeader`.
-2. [ ] `ExecContext` handed to `Operator.open`; tuple header reserved in stored rows.
-3. [ ] Versioned rows under the existing lock: visibility in scans, version-aware unique checks,
+2. [x] `ExecContext` (parameters + snapshot) handed to `Operator.open`; one transaction per statement.
+3. [ ] Versioned rows under the existing lock: tuple header, visibility in scans, version-aware unique checks,
    statement atomicity by undo, format version 2 (`nextXid` in the meta page).
 4. [ ] Concurrency: schema lock instead of the database lock, row-conflict waits, deadlock
    detection, statement restart under READ COMMITTED, rollback of open work on close.

@@ -58,7 +58,8 @@ final class IndexScan implements RowSource {
     }
 
     @Override
-    public void open(Object[] params) {
+    public void open(ExecContext context) {
+        Object[] params = context.params();
         cursor = null;
         Object[] values = new Object[prefix.length + 1];
         for (int i = 0; i < prefix.length; i++) {

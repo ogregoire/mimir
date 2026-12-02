@@ -469,18 +469,18 @@ final class ExprCompiler {
 
     private Typed subquery(Expr.Subquery subquery) {
         Subqueries.OuterRow row = new Subqueries.OuterRow();
-        return Subqueries.scalar(plan(subquery.query(), row), row);
+        return Subqueries.scalar(plan(subquery.query(), row), row.in(params::context));
     }
 
     private Typed exists(Expr.Exists exists) {
         Subqueries.OuterRow row = new Subqueries.OuterRow();
-        return Subqueries.exists(plan(exists.query(), row), row);
+        return Subqueries.exists(plan(exists.query(), row), row.in(params::context));
     }
 
     private Typed inQuery(Expr.InQuery in) {
         Subqueries.OuterRow row = new Subqueries.OuterRow();
         Typed operand = compile(in.operand());
-        return Subqueries.in(operand, plan(in.query(), row), row, in.negated());
+        return Subqueries.in(operand, plan(in.query(), row), row.in(params::context), in.negated());
     }
 
     private Plan plan(Query query, Subqueries.OuterRow row) {
@@ -531,6 +531,17 @@ final class ExprCompiler {
     static final class Params {
         private final List<Runnable> resets = new ArrayList<>();
         private int count;
+        private @Nullable ExecContext context;
+
+        /** Tells the compiled expressions what the execution that starts now runs with. */
+        void executing(ExecContext current) {
+            context = current;
+        }
+
+        /** What the current execution runs with; subqueries open their plans with it. */
+        ExecContext context() {
+            return Objects.requireNonNull(context);
+        }
 
         /** Registers what must be forgotten between two executions of the compiled statement. */
         void onReset(Runnable reset) {

@@ -8,9 +8,9 @@ public interface Operator {
     /**
      * Prepares the operator for a new execution.
      *
-     * @param params the statement parameters
+     * @param context the parameters and the view of the data to run with
      */
-    void open(Object[] params);
+    void open(ExecContext context);
 
     /**
      * Produces the next row.

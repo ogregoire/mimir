@@ -66,13 +66,14 @@ final class ConflictHandler {
      * Stores a new row that already satisfies the table's constraints.
      *
      * @param row the row to insert
-     * @param values the statement parameters
+     * @param context what the statement runs with
      * @return the row now stored, which is the updated one after a conflict, or null if nothing was written
      */
-    Object @Nullable [] store(Object[] row, Object[] values) {
+    Object @Nullable [] store(Object[] row, ExecContext context) {
+        Object[] values = context.params();
         IndexScan scan = lookup;
         if (scan != null) {
-            scan.open(row);
+            scan.open(context.withParams(row));
             Object[] existing = scan.next();
             if (existing != null) {
                 return targets.length == 0 ? null : update(scan.tid(), existing, row, values);

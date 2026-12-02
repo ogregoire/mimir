@@ -37,7 +37,7 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
+        public void open(ExecContext context) {
             cursor = table.heap().cursor();
         }
 
@@ -78,8 +78,8 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] values) {
-            params = values;
+        public void open(ExecContext context) {
+            params = context.params();
             position = 0;
         }
 
@@ -119,9 +119,9 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] values) {
-            params = values;
-            input.open(values);
+        public void open(ExecContext context) {
+            params = context.params();
+            input.open(context);
         }
 
         @Override
@@ -157,9 +157,9 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] values) {
-            params = values;
-            input.open(values);
+        public void open(ExecContext context) {
+            params = context.params();
+            input.open(context);
         }
 
         @Override
@@ -203,8 +203,9 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
-            input.open(params);
+        public void open(ExecContext context) {
+            Object[] params = context.params();
+            input.open(context);
             List<Object[][]> rows = new ArrayList<>();
             for (Object[] row = input.next(); row != null; row = input.next()) {
                 Object[] key = new Object[keys.length];
@@ -270,8 +271,9 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
-            input.open(params);
+        public void open(ExecContext context) {
+            Object[] params = context.params();
+            input.open(context);
             Object skip = offset == null ? null : offset.eval(NO_VALUES, params);
             Object count = limit == null ? null : limit.eval(NO_VALUES, params);
             remaining = count == null ? Long.MAX_VALUE : Math.max((Long) count, 0);
@@ -352,10 +354,10 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] values) {
-            params = values;
-            left.open(values);
-            right.open(values);
+        public void open(ExecContext context) {
+            params = context.params();
+            left.open(context);
+            right.open(context);
             List<Object[]> rows = new ArrayList<>();
             buckets.clear();
             for (Object[] row = right.next(); row != null; row = right.next()) {
@@ -486,8 +488,9 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
-            input.open(params);
+        public void open(ExecContext context) {
+            Object[] params = context.params();
+            input.open(context);
             Map<GroupKey, Aggregates.Accumulator[]> map = new LinkedHashMap<>();
             for (Object[] row = input.next(); row != null; row = input.next()) {
                 Object[] key = new Object[keys.length];
@@ -558,12 +561,12 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
+        public void open(ExecContext context) {
             seen.clear();
             otherRows.clear();
-            input.open(params);
+            input.open(context);
             if (other != null) {
-                other.open(params);
+                other.open(context);
                 for (Object[] row = other.next(); row != null; row = other.next()) {
                     otherRows.add(new GroupKey(row));
                 }
@@ -619,10 +622,10 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
+        public void open(ExecContext context) {
             unpaired.clear();
-            input.open(params);
-            other.open(params);
+            input.open(context);
+            other.open(context);
             for (Object[] row = other.next(); row != null; row = other.next()) {
                 unpaired.computeIfAbsent(new GroupKey(row), key -> new int[1])[0]++;
             }
@@ -670,9 +673,9 @@ final class Operators {
         }
 
         @Override
-        public void open(Object[] params) {
-            first.open(params);
-            second.open(params);
+        public void open(ExecContext context) {
+            first.open(context);
+            second.open(context);
             firstDone = false;
         }
 

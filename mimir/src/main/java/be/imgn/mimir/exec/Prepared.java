@@ -55,15 +55,15 @@ public final class Prepared {
     /**
      * Executes the statement.
      *
-     * @param params the parameter values, in runtime representation
+     * @param context the parameters and the view of the data to run with
      * @return the rows or the update count it produced
      * @throws MimirException if the statement is invalid or fails
      */
-    public Outcome execute(Object[] params) {
-        return statement instanceof Query query ? run(query, params) : executor.execute(statement, sql, params);
+    public Outcome execute(ExecContext context) {
+        return statement instanceof Query query ? run(query, context) : executor.execute(statement, sql, context);
     }
 
-    private Outcome run(Query query, Object[] params) {
+    private Outcome run(Query query, ExecContext context) {
         Plan current = plan;
         if (current == null || generation != catalog.generation()) {
             generation = catalog.generation();
@@ -71,11 +71,12 @@ public final class Prepared {
             current = new Planner(catalog, used).query(query);
             plan = current;
         }
-        Executor.requireParameters(used.count(), params);
+        Executor.requireParameters(used.count(), context.params());
+        used.executing(context);
         List<Object[]> rows = new ArrayList<>();
         Operator root = current.root();
         try {
-            root.open(params);
+            root.open(context);
             for (Object[] row = root.next(); row != null; row = root.next()) {
                 rows.add(row);
             }

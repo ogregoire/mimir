@@ -20,7 +20,7 @@ import java.util.StringJoiner;
 public final class Executor {
 
     private static final Map<Class<? extends Statement>, Handler> HANDLERS = Map.ofEntries(
-            Map.entry(Query.class, (x, s, sql, p) -> x.prepare(s, sql, 0).execute(p)),
+            Map.entry(Query.class, (x, s, sql, c) -> x.prepare(s, sql, 0).execute(c)),
             Map.entry(Statement.Insert.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.Update.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.Delete.class, (x, s, sql, p) -> x.modify(s, p)),
@@ -57,16 +57,16 @@ public final class Executor {
      *
      * @param statement the parsed statement
      * @param sql the text it was parsed from
-     * @param params the parameter values, in runtime representation
+     * @param context the parameters and the view of the data to run with
      * @return the rows or the update count it produced
      * @throws MimirException if the statement is invalid or fails
      */
-    public Outcome execute(Statement statement, String sql, Object[] params) {
+    public Outcome execute(Statement statement, String sql, ExecContext context) {
         Handler handler = HANDLERS.get(statement.getClass());
         if (handler == null) {
             throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "transaction control is not supported yet");
         }
-        return handler.run(this, statement, sql, params);
+        return handler.run(this, statement, sql, context);
     }
 
     /**
@@ -89,18 +89,18 @@ public final class Executor {
         }
     }
 
-    private Outcome modify(Statement statement, Object[] params) {
+    private Outcome modify(Statement statement, ExecContext context) {
         Modifier modifier = new Modifier(catalog);
         if (statement instanceof Statement.Insert insert) {
-            return modifier.insert(insert, params);
+            return modifier.insert(insert, context);
         }
         if (statement instanceof Statement.Update update) {
-            return modifier.update(update, params);
+            return modifier.update(update, context);
         }
         if (statement instanceof Statement.Delete delete) {
-            return modifier.delete(delete, params);
+            return modifier.delete(delete, context);
         }
-        return modifier.truncate((Statement.Truncate) statement);
+        return modifier.truncate((Statement.Truncate) statement, context);
     }
 
     private Outcome createTable(Statement.CreateTable create, String sql) {
@@ -188,6 +188,6 @@ public final class Executor {
 
     @FunctionalInterface
     private interface Handler {
-        Outcome run(Executor executor, Statement statement, String sql, Object[] params);
+        Outcome run(Executor executor, Statement statement, String sql, ExecContext context);
     }
 }

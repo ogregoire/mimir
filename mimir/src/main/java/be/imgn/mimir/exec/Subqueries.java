@@ -4,8 +4,10 @@ import be.imgn.mimir.DataType;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -73,6 +75,13 @@ final class Subqueries {
         private boolean used;
         private boolean kept;
         private @Nullable Object result;
+        private @Nullable Supplier<ExecContext> execution;
+
+        /** Sets where the subquery finds what the current execution runs with, and returns this. */
+        OuterRow in(Supplier<ExecContext> current) {
+            execution = current;
+            return this;
+        }
 
         /** The row the subquery is currently run for. */
         Object[] row() {
@@ -108,7 +117,7 @@ final class Subqueries {
         Object result(Object[] row, Object[] values) {
             if (!outer.kept) {
                 outer.row = row;
-                plan.root().open(values);
+                plan.root().open(Objects.requireNonNull(outer.execution).get());
                 try {
                     outer.result = reader.apply(plan.root());
                 } finally {

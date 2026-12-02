@@ -27,7 +27,9 @@ final class Modifier {
 
     // ---------------------------------------------------------------- INSERT
 
-    Outcome insert(Statement.Insert insert, Object[] values) {
+    Outcome insert(Statement.Insert insert, ExecContext context) {
+        Object[] values = context.params();
+        params.executing(context);
         Table table = catalog.requireTable(insert.table());
         Planner planner = new Planner(catalog, params);
         Plan source = planner.query(insert.source());
@@ -38,7 +40,7 @@ final class Modifier {
         Returning returning = new Returning(table, table.name(), insert.returning(), params);
         Executor.requireParameters(params.count(), values);
         long count = 0;
-        for (Object[] input : rows(source, values)) {
+        for (Object[] input : rows(source, context)) {
             Object[] row = new Object[table.columns().size()];
             for (int i = 0; i < row.length; i++) {
                 row[i] = defaults[i] == null ? null : defaults[i].eval(row, values);
@@ -47,7 +49,7 @@ final class Modifier {
                 row[targets[i]] = input[i];
             }
             rules.apply(row, values);
-            Object[] stored = conflicts.store(row, values);
+            Object[] stored = conflicts.store(row, context);
             if (stored != null) {
                 count++;
                 returning.add(stored, values);
@@ -57,9 +59,9 @@ final class Modifier {
     }
 
     /** Reads the whole source before any row is written, so a statement never sees its own writes. */
-    private static List<Object[]> rows(Plan source, Object[] values) {
+    private static List<Object[]> rows(Plan source, ExecContext context) {
         List<Object[]> rows = new ArrayList<>();
-        source.root().open(values);
+        source.root().open(context);
         for (Object[] row = source.root().next();
                 row != null;
                 row = source.root().next()) {
@@ -145,7 +147,9 @@ final class Modifier {
 
     // ---------------------------------------------------------------- UPDATE and DELETE
 
-    Outcome update(Statement.Update update, Object[] values) {
+    Outcome update(Statement.Update update, ExecContext context) {
+        Object[] values = context.params();
+        params.executing(context);
         Table table = catalog.requireTable(update.table());
         String qualifier = update.alias() != null ? update.alias() : table.name();
         ExprCompiler compiler = new Planner(catalog, params).compiler(Scope.of(table, qualifier));
@@ -162,7 +166,7 @@ final class Modifier {
         RowRules rules = new RowRules(table, params);
         Returning returning = new Returning(table, qualifier, update.returning(), params);
         Executor.requireParameters(params.count(), values);
-        List<Match> matches = matches(table, qualifier, update.where(), condition, values);
+        List<Match> matches = matches(table, qualifier, update.where(), condition, context);
         for (Match match : matches) {
             Object[] row = match.row().clone();
             for (int i = 0; i < targets.length; i++) {
@@ -179,14 +183,16 @@ final class Modifier {
         return type.kind() == TypeKind.UNKNOWN ? type : DataType.of(type.kind());
     }
 
-    Outcome delete(Statement.Delete delete, Object[] values) {
+    Outcome delete(Statement.Delete delete, ExecContext context) {
+        Object[] values = context.params();
+        params.executing(context);
         Table table = catalog.requireTable(delete.table());
         String qualifier = delete.alias() != null ? delete.alias() : table.name();
         ExprCompiler compiler = new Planner(catalog, params).compiler(Scope.of(table, qualifier));
         Eval condition = delete.where() == null ? null : compiler.condition(delete.where(), "WHERE");
         Returning returning = new Returning(table, qualifier, delete.returning(), params);
         Executor.requireParameters(params.count(), values);
-        List<Match> matches = matches(table, qualifier, delete.where(), condition, values);
+        List<Match> matches = matches(table, qualifier, delete.where(), condition, context);
         for (Match match : matches) {
             TableWriter.delete(table, match.tid(), match.row());
             returning.add(match.row(), values);
@@ -194,9 +200,9 @@ final class Modifier {
         return returning.outcome(matches.size());
     }
 
-    Outcome truncate(Statement.Truncate truncate) {
+    Outcome truncate(Statement.Truncate truncate, ExecContext context) {
         Table table = catalog.requireTable(truncate.table());
-        for (Match match : matches(table, table.name(), null, null, new Object[0])) {
+        for (Match match : matches(table, table.name(), null, null, context)) {
             TableWriter.delete(table, match.tid(), match.row());
         }
         table.identity().set(Table.IDENTITY_UNKNOWN);
@@ -205,12 +211,13 @@ final class Modifier {
 
     /** Collects the rows to change before changing any, so a statement never sees its own writes. */
     private List<Match> matches(
-            Table table, String qualifier, @Nullable Expr where, @Nullable Eval condition, Object[] values) {
+            Table table, String qualifier, @Nullable Expr where, @Nullable Eval condition, ExecContext context) {
+        Object[] values = context.params();
         RowSource indexed = where == null ? null : IndexChooser.choose(table, qualifier, where, params);
         RowSource source = indexed != null ? indexed : new Operators.SeqScan(table);
         Executor.requireParameters(params.count(), values);
         List<Match> matches = new ArrayList<>();
-        source.open(values);
+        source.open(context);
         for (Object[] row = source.next(); row != null; row = source.next()) {
             if (condition == null || Boolean.TRUE.equals(condition.eval(row, values))) {
                 matches.add(new Match(source.tid(), row));
