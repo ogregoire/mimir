@@ -8,7 +8,7 @@ Read this first when resuming. Update it in the same commit as the work it descr
 - [x] **2. Storage** — `PageStore` SPI + `FilePageStore`, buffer pool, slotted pages, heap file, B+tree.
 - [x] **3. SQL front-end** — type descriptors, lexer, AST, parser. (The binder moved to milestone 4.)
 - [ ] **4. Execution** — catalog, planner, operators, expressions, scalar kernels; SQL end to end, autocommit.
-- [ ] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum.
+- [ ] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
 - [ ] **6. Durability** — WAL, group commit, checkpoints, crash recovery, persistent catalog.
 - [ ] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
 - [ ] **8. Performance pass** — benchmark harness, bytecode-compiled expressions, `VectorKernels`.
@@ -31,20 +31,21 @@ append); index scans for equality prefixes and ranges (`IndexChooser`); hash key
 equalities of a join condition (`JoinKeys`); one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`
 with defaults, identity, `NOT NULL`, `CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING/UPDATE`;
 scalar, `IN` and `EXISTS` subqueries, correlated or not (`Subqueries`); `CREATE/DROP TABLE/INDEX`;
-`EXPLAIN` for queries; SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
+`EXPLAIN` for queries; prepared statements (`Session.prepare` → `PreparedQuery`) and a per-session
+plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
 `SqlScriptTest`).
 
-Left in this milestone, in order:
+Left in this milestone:
 
-1. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
-   A plan is single-use today: an uncorrelated subquery keeps its result for the life of its
-   compiled expression, so a cached plan must reset those before each execution.
-2. Scalar `Kernels` (see ADR 0005) once operators work on batches.
+1. Scalar `Kernels` (see ADR 0005) once operators work on batches. Operators work on single
+   `Object[]` rows until the performance milestone (ADR 0006), so decide when resuming whether
+   this item moves to milestone 8 with the batch executor; nothing else is left here.
 
 ## Known gaps left behind on purpose
 
-- Executor: rows are `Object[]` and results are fully materialised (ADR 0006); sorts, joins and
-  aggregates are in-memory only.
+- Executor: rows are `Object[]` (ADR 0006) and results are fully materialised until snapshots exist
+  (ADR 0008); sorts, joins and aggregates are in-memory only.
+- Plan cache: only queries keep their plan; DML is compiled at every execution (ADR 0007).
 - Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
   correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not
   shown by `EXPLAIN`. No `ANY`/`ALL`/`SOME`, no row-valued `IN`.

@@ -7,8 +7,7 @@ import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.catalog.Catalog;
 import be.imgn.mimir.exec.Executor;
-import be.imgn.mimir.exec.Outcome;
-import be.imgn.mimir.sql.ast.Statement;
+import be.imgn.mimir.exec.Prepared;
 import be.imgn.mimir.sql.parse.SqlParser;
 import be.imgn.mimir.storage.BufferPool;
 import be.imgn.mimir.storage.FilePageStore;
@@ -88,8 +87,14 @@ public final class Engine implements Database {
         }
     }
 
-    Result execute(String sql, @Nullable Object[] parameters) {
-        Statement statement = SqlParser.parse(sql);
+    /** Parses a statement and readies it for one session. */
+    Prepared prepare(String sql) {
+        requireOpen();
+        SqlParser.Parsed parsed = SqlParser.parseOne(sql);
+        return executor.prepare(parsed.statement(), sql, parsed.parameterCount());
+    }
+
+    Result execute(Prepared prepared, @Nullable Object[] parameters) {
         Object[] values = new Object[parameters.length];
         for (int i = 0; i < values.length; i++) {
             try {
@@ -99,12 +104,11 @@ public final class Engine implements Database {
                         SqlState.DATATYPE_MISMATCH, "parameter $" + (i + 1) + ": " + e.getMessage(), e);
             }
         }
-        Lock held = Executor.isReadOnly(statement) ? lock.readLock() : lock.writeLock();
+        Lock held = prepared.readOnly() ? lock.readLock() : lock.writeLock();
         held.lock();
         try {
             requireOpen();
-            Outcome outcome = executor.execute(statement, sql, values);
-            return new MaterializedResult(outcome);
+            return new MaterializedResult(prepared.execute(values));
         } finally {
             held.unlock();
         }

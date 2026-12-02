@@ -20,6 +20,15 @@ public interface Session extends AutoCloseable {
      */
     Result execute(String sql, @Nullable Object... parameters);
 
+    /**
+     * Prepares one SQL statement for repeated execution.
+     *
+     * @param sql the statement, with parameters written {@code $1}, {@code $2}, … or {@code ?}
+     * @return the prepared statement, to be closed by the caller
+     * @throws MimirException if the statement is not valid SQL
+     */
+    PreparedQuery prepare(String sql);
+
     /** Ends the session. */
     @Override
     void close();

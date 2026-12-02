@@ -9,6 +9,7 @@ final class Tokens {
 
     private final Lexer lexer;
     private int questionMarks;
+    private int parameters;
     private boolean numbered;
 
     Tokens(String sql) {
@@ -125,6 +126,11 @@ final class Tokens {
         return value;
     }
 
+    /** The highest parameter index consumed so far, zero if none. */
+    int parameters() {
+        return parameters;
+    }
+
     /** Consumes a parameter token and returns its one-based index. */
     int parameter() {
         boolean positional = lexer.kind() == TokenKind.QUESTION;
@@ -134,6 +140,7 @@ final class Tokens {
         }
         numbered = !positional;
         int index = positional ? ++questionMarks : lexer.parameter();
+        parameters = Math.max(parameters, index);
         lexer.advance();
         return index;
     }

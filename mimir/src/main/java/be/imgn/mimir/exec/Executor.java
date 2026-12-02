@@ -20,7 +20,7 @@ import java.util.StringJoiner;
 public final class Executor {
 
     private static final Map<Class<? extends Statement>, Handler> HANDLERS = Map.ofEntries(
-            Map.entry(Query.class, (x, s, sql, p) -> x.query((Query) s, p)),
+            Map.entry(Query.class, (x, s, sql, p) -> x.prepare(s, sql, 0).execute(p)),
             Map.entry(Statement.Insert.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.Update.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.Delete.class, (x, s, sql, p) -> x.modify(s, p)),
@@ -69,24 +69,24 @@ public final class Executor {
         return handler.run(this, statement, sql, params);
     }
 
+    /**
+     * Prepares a statement for repeated execution.
+     *
+     * @param statement the parsed statement
+     * @param sql the text it was parsed from
+     * @param parameterCount the number of parameters the text uses
+     * @return the prepared statement, for use by one session
+     */
+    public Prepared prepare(Statement statement, String sql, int parameterCount) {
+        return new Prepared(this, catalog, statement, sql, parameterCount);
+    }
+
     static void requireParameters(int used, Object[] params) {
         if (used > params.length) {
             throw new MimirException(
                     SqlState.UNDEFINED_PARAMETER,
                     "statement uses parameter $" + used + " but only " + params.length + " were supplied");
         }
-    }
-
-    private Outcome query(Query query, Object[] params) {
-        ExprCompiler.Params used = new ExprCompiler.Params();
-        Plan plan = new Planner(catalog, used).query(query);
-        requireParameters(used.count(), params);
-        List<Object[]> rows = new ArrayList<>();
-        plan.root().open(params);
-        for (Object[] row = plan.root().next(); row != null; row = plan.root().next()) {
-            rows.add(row);
-        }
-        return new Outcome(plan.names(), plan.types(), rows, 0);
     }
 
     private Outcome modify(Statement statement, Object[] params) {

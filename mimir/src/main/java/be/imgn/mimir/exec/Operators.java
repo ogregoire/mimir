@@ -57,6 +57,11 @@ final class Operators {
         }
 
         @Override
+        public void close() {
+            cursor = null;
+        }
+
+        @Override
         public void explain(StringBuilder out, int depth) {
             line(out, depth, "Seq Scan on " + table.name());
         }
@@ -92,6 +97,11 @@ final class Operators {
         }
 
         @Override
+        public void close() {
+            position = rows.size();
+        }
+
+        @Override
         public void explain(StringBuilder out, int depth) {
             line(out, depth, "Values (" + rows.size() + " rows)");
         }
@@ -121,6 +131,11 @@ final class Operators {
                 row = input.next();
             }
             return row;
+        }
+
+        @Override
+        public void close() {
+            input.close();
         }
 
         @Override
@@ -158,6 +173,11 @@ final class Operators {
                 result[i] = outputs[i].eval(row, params);
             }
             return result;
+        }
+
+        @Override
+        public void close() {
+            input.close();
         }
 
         @Override
@@ -200,6 +220,12 @@ final class Operators {
         @Override
         public Object @Nullable [] next() {
             return sorted.hasNext() ? sorted.next()[1] : null;
+        }
+
+        @Override
+        public void close() {
+            sorted = List.<Object[][]>of().iterator();
+            input.close();
         }
 
         @Override
@@ -262,6 +288,12 @@ final class Operators {
             }
             remaining--;
             return input.next();
+        }
+
+        @Override
+        public void close() {
+            remaining = 0;
+            input.close();
         }
 
         @Override
@@ -358,6 +390,18 @@ final class Operators {
                 }
             }
             return unmatchedRight();
+        }
+
+        @Override
+        public void close() {
+            rightRows = List.of();
+            rightMatched = new boolean[0];
+            buckets.clear();
+            candidates = null;
+            leftRow = null;
+            leftDone = true;
+            left.close();
+            right.close();
         }
 
         @Override
@@ -476,6 +520,12 @@ final class Operators {
         }
 
         @Override
+        public void close() {
+            groups = Map.<GroupKey, Aggregates.Accumulator[]>of().entrySet().iterator();
+            input.close();
+        }
+
+        @Override
         public void explain(StringBuilder out, int depth) {
             line(out, depth, "Aggregate (" + keys.length + " keys, " + aggregates.size() + " aggregates)");
             input.explain(out, depth + 1);
@@ -533,6 +583,16 @@ final class Operators {
         }
 
         @Override
+        public void close() {
+            seen.clear();
+            otherRows.clear();
+            input.close();
+            if (other != null) {
+                other.close();
+            }
+        }
+
+        @Override
         public void explain(StringBuilder out, int depth) {
             line(out, depth, other == null ? "Distinct" : keepIfInOther ? "Intersect" : "Except");
             input.explain(out, depth + 1);
@@ -584,6 +644,13 @@ final class Operators {
         }
 
         @Override
+        public void close() {
+            unpaired.clear();
+            input.close();
+            other.close();
+        }
+
+        @Override
         public void explain(StringBuilder out, int depth) {
             line(out, depth, keepPaired ? "Intersect All" : "Except All");
             input.explain(out, depth + 1);
@@ -619,6 +686,12 @@ final class Operators {
                 firstDone = true;
             }
             return second.next();
+        }
+
+        @Override
+        public void close() {
+            first.close();
+            second.close();
         }
 
         @Override

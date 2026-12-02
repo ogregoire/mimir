@@ -487,7 +487,9 @@ final class ExprCompiler {
         if (planner == null) {
             throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "subqueries are not allowed in this context");
         }
-        return planner.plan(query, new Outer(this, row));
+        Plan plan = planner.plan(query, new Outer(this, row));
+        params.onReset(row::forget);
+        return plan;
     }
 
     /** Plans the subqueries found in expressions. */
@@ -527,7 +529,18 @@ final class ExprCompiler {
 
     /** Records which parameters a statement uses. */
     static final class Params {
+        private final List<Runnable> resets = new ArrayList<>();
         private int count;
+
+        /** Registers what must be forgotten between two executions of the compiled statement. */
+        void onReset(Runnable reset) {
+            resets.add(reset);
+        }
+
+        /** Forgets what an execution computed, so that the next one starts afresh. */
+        void reset() {
+            resets.forEach(Runnable::run);
+        }
 
         void use(int index) {
             count = Math.max(count, index);

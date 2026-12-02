@@ -11,9 +11,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * Subqueries used as expressions: scalar subqueries, {@code EXISTS} and {@code IN}.
  *
- * <p>A subquery that reads no column of the enclosing query is run once and its result kept for the life of the
- * compiled expression. A correlated one is run again for every row of the enclosing query, which it reads through an
- * {@link OuterRow}.
+ * <p>A subquery that reads no column of the enclosing query is run once per execution of the statement. A correlated
+ * one is run again for every row of the enclosing query, which it reads through an {@link OuterRow}.
  */
 final class Subqueries {
 
@@ -68,8 +67,12 @@ final class Subqueries {
 
     /** The row of the enclosing query that a correlated subquery is being evaluated for. */
     static final class OuterRow {
-        private Object[] row = new Object[0];
+        private static final Object[] NONE = new Object[0];
+
+        private Object[] row = NONE;
         private boolean used;
+        private boolean kept;
+        private @Nullable Object result;
 
         /** The row the subquery is currently run for. */
         Object[] row() {
@@ -80,6 +83,13 @@ final class Subqueries {
         void use() {
             used = true;
         }
+
+        /** Drops the result kept from an execution, so that the next one runs the subquery again. */
+        void forget() {
+            row = NONE;
+            kept = false;
+            result = null;
+        }
     }
 
     /** Runs a subquery and reduces its rows to a result, once or for every outer row. */
@@ -87,8 +97,6 @@ final class Subqueries {
         private final Plan plan;
         private final OuterRow outer;
         private final Function<Operator, @Nullable Object> reader;
-        private boolean kept;
-        private @Nullable Object result;
 
         Run(Plan plan, OuterRow outer, Function<Operator, @Nullable Object> reader) {
             this.plan = plan;
@@ -98,13 +106,17 @@ final class Subqueries {
 
         @Nullable
         Object result(Object[] row, Object[] values) {
-            if (!kept) {
+            if (!outer.kept) {
                 outer.row = row;
                 plan.root().open(values);
-                result = reader.apply(plan.root());
-                kept = !outer.used;
+                try {
+                    outer.result = reader.apply(plan.root());
+                } finally {
+                    plan.root().close();
+                }
+                outer.kept = !outer.used;
             }
-            return result;
+            return outer.result;
         }
     }
 

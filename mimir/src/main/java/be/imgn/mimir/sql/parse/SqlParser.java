@@ -18,13 +18,24 @@ public final class SqlParser {
      * @throws MimirException with SQLSTATE 42601 if the text is not one valid statement
      */
     public static Statement parse(String sql) {
+        return parseOne(sql).statement();
+    }
+
+    /**
+     * Parses exactly one statement, optionally followed by semicolons, and counts its parameters.
+     *
+     * @param sql the SQL text
+     * @return the statement and the number of parameters it takes
+     * @throws MimirException with SQLSTATE 42601 if the text is not one valid statement
+     */
+    public static Parsed parseOne(String sql) {
         Tokens tokens = new Tokens(sql);
         Statement statement = new StatementParser(tokens).statement();
         skipSemicolons(tokens);
         if (!tokens.at(TokenKind.EOF)) {
             throw tokens.error();
         }
-        return statement;
+        return new Parsed(statement, tokens.parameters());
     }
 
     /**
@@ -55,4 +66,12 @@ public final class SqlParser {
             more = tokens.accept(TokenKind.SEMICOLON);
         }
     }
+
+    /**
+     * A parsed statement.
+     *
+     * @param statement the statement
+     * @param parameterCount the highest parameter index it uses, zero if it has no parameters
+     */
+    public record Parsed(Statement statement, int parameterCount) {}
 }

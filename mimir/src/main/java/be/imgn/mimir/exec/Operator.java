@@ -19,6 +19,9 @@ public interface Operator {
      */
     Object @Nullable [] next();
 
+    /** Releases what the execution holds, here and in the inputs. The operator can be opened again afterwards. */
+    void close();
+
     /**
      * Appends a one-line description of this operator and, indented below it, of its inputs.
      *

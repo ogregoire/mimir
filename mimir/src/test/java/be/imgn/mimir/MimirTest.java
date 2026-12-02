@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -57,6 +58,99 @@ class MimirTest {
             assertSqlState(() -> session.execute("SELECT ?", new Object()), "42804");
             assertSqlState(() -> session.execute("SELECT $1, ?", 1, 2), "42601");
             assertSqlState(() -> session.execute("BEGIN"), "0A000");
+        }
+    }
+
+    @Test
+    void preparedStatementsRunManyTimes() {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY, n INT)").close();
+            try (PreparedQuery insert = session.prepare("INSERT INTO t VALUES (?, ?)");
+                    PreparedQuery above = session.prepare(
+                            "SELECT count(*) FROM t WHERE n > $1 AND n >= (SELECT min(n) FROM t) ORDER BY 1");
+                    PreparedQuery constant = session.prepare("SELECT 1")) {
+                assertThat(insert.parameterCount()).isEqualTo(2);
+                assertThat(above.parameterCount()).isEqualTo(1);
+                assertThat(constant.parameterCount()).isZero();
+                assertThat(single(above.execute(0))).isEqualTo(0L);
+                for (int i = 1; i <= 5; i++) {
+                    assertThat(count(insert.execute(i, i * 10))).isEqualTo(1);
+                    assertThat(single(above.execute(0))).isEqualTo((long) i);
+                }
+                assertThat(single(above.execute(25))).isEqualTo(3L);
+                session.execute("DELETE FROM t WHERE n < 40").close();
+                assertThat(single(above.execute(25))).isEqualTo(2L);
+                assertSqlState(() -> above.execute(), "42P02");
+                assertSqlState(() -> insert.execute(4, 0), "23505");
+            }
+            assertSqlState(() -> session.prepare("SELEC 1"), "42601");
+        }
+    }
+
+    @Test
+    void cachedPlansFollowSchemaChanges() {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect();
+                Session other = database.connect()) {
+            session.execute("CREATE TABLE t (a INT)").close();
+            session.execute("INSERT INTO t VALUES (1), (2)").close();
+            PreparedQuery all = session.prepare("SELECT * FROM t WHERE a = 2");
+            try (Result result = all.execute()) {
+                assertThat(result.columnCount()).isEqualTo(1);
+                assertThat(result.next()).isTrue();
+            }
+            other.execute("CREATE INDEX t_a ON t (a)").close();
+            assertThat(text(session.execute("EXPLAIN SELECT * FROM t WHERE a = 2")))
+                    .contains("Index Scan");
+            assertThat(single(all.execute())).isEqualTo(2L);
+            other.execute("DROP TABLE t").close();
+            assertSqlState(all::execute, "42P01");
+            other.execute("CREATE TABLE t (b TEXT, a INT)").close();
+            other.execute("INSERT INTO t VALUES ('x', 2)").close();
+            try (Result result = all.execute()) {
+                assertThat(result.columnCount()).isEqualTo(2);
+                assertThat(result.columnName(0)).isEqualTo("b");
+                assertThat(result.next()).isTrue();
+                assertThat(result.get(0)).isEqualTo("x");
+            }
+            for (int i = 0; i < 600; i++) {
+                assertThat(single(session.execute("SELECT a + " + i + " FROM t")))
+                        .isEqualTo(2L + i);
+            }
+            assertThat(single(all.execute())).isEqualTo("x");
+            all.close();
+            assertSqlState(all::execute, "26000");
+            Session shortLived = database.connect();
+            PreparedQuery orphan = shortLived.prepare("SELECT 1");
+            shortLived.close();
+            assertSqlState(orphan::execute, "08003");
+            assertSqlState(() -> shortLived.prepare("SELECT 1"), "08003");
+        }
+    }
+
+    private static String text(Result result) {
+        try (result) {
+            StringBuilder text = new StringBuilder();
+            while (result.next()) {
+                text.append(result.get(0)).append('\n');
+            }
+            return text.toString();
+        }
+    }
+
+    private static long count(Result result) {
+        try (result) {
+            return result.updateCount();
+        }
+    }
+
+    private static @Nullable Object single(Result result) {
+        try (result) {
+            assertThat(result.next()).isTrue();
+            Object value = result.get(0);
+            assertThat(result.next()).isFalse();
+            return value;
         }
     }
 

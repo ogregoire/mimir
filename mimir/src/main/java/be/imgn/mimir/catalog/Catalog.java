@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -53,6 +54,7 @@ public final class Catalog {
     private final HeapFile heap;
     private final Map<String, Table> tables = new ConcurrentHashMap<>();
     private final Map<String, Index> indexes = new ConcurrentHashMap<>();
+    private final AtomicLong generation = new AtomicLong();
 
     private Catalog(BufferPool pool, HeapFile heap) {
         this.pool = pool;
@@ -160,6 +162,7 @@ public final class Catalog {
         long tid = record(KIND_TABLE, name, tableHeap.headPage(), sql);
         Table table = parsed.build(tableHeap, tid);
         tables.put(name, table);
+        generation.incrementAndGet();
         for (TableDefinition.Key key : parsed.keys()) {
             createIndex(key.indexName(), table, key.columns(), new boolean[key.columns().length], true);
         }
@@ -191,6 +194,7 @@ public final class Catalog {
         Index index = new Index(name, table.name(), columns, descending, unique, tree, tid);
         indexes.put(name, index);
         table.indexes().add(index);
+        generation.incrementAndGet();
         return index;
     }
 
@@ -205,6 +209,17 @@ public final class Catalog {
         }
         heap.delete(table.catalogTid());
         tables.remove(table.name());
+        generation.incrementAndGet();
+    }
+
+    /**
+     * Returns a number that changes whenever a table or an index is created or dropped, so that what was derived from
+     * the catalog can be told to be out of date.
+     *
+     * @return the current generation
+     */
+    public long generation() {
+        return generation.get();
     }
 
     /**
@@ -215,6 +230,7 @@ public final class Catalog {
     public void dropIndex(Index index) {
         heap.delete(index.catalogTid());
         indexes.remove(index.name());
+        generation.incrementAndGet();
         Table table = tables.get(index.table());
         if (table != null) {
             table.indexes().remove(index);

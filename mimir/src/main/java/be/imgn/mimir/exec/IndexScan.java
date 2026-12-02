@@ -96,6 +96,12 @@ final class IndexScan implements RowSource {
     }
 
     @Override
+    public void close() {
+        cursor = null;
+        row = null;
+    }
+
+    @Override
     public long tid() {
         return tid;
     }

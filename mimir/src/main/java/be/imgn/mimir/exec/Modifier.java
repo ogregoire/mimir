@@ -65,6 +65,7 @@ final class Modifier {
                 row = source.root().next()) {
             rows.add(row);
         }
+        source.root().close();
         return rows;
     }
 
@@ -215,6 +216,7 @@ final class Modifier {
                 matches.add(new Match(source.tid(), row));
             }
         }
+        source.close();
         return matches;
     }
 

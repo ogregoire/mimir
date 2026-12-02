@@ -9,6 +9,9 @@ public final class SqlState {
     /** A column list does not fit the query it names the columns of. */
     public static final String INVALID_COLUMN_REFERENCE = "42P10";
 
+    /** A prepared statement does not exist, or no longer. */
+    public static final String INVALID_SQL_STATEMENT_NAME = "26000";
+
     /** A subquery used as an expression returned more than one row. */
     public static final String CARDINALITY_VIOLATION = "21000";
 
