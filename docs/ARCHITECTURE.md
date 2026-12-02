@@ -13,15 +13,16 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | Package | Responsibility |
 |---|---|
 | `be.imgn.mimir` | Public API: `Mimir.open(config)` → `Database` → `Session` → `PreparedQuery` → `Cursor`; `MimirException` + `SqlState` (exist). |
-| `.sql.parse` | Hand-written lexer and recursive-descent/Pratt parser → AST (sealed interfaces of records). |
+| `.sql.ast` | AST: sealed interfaces of records (exists). |
+| `.sql.parse` | Hand-written lexer and recursive-descent/Pratt parser, table-driven (exists). Entry point `SqlParser`. |
 | `.sql.bind` | Name resolution, type checking, coercion → logical plan. |
 | `.plan` | Rule-based optimiser → physical plan; plan cache keyed by SQL text. |
 | `.exec` | Pull-based operators over reusable row buffers; compiled expressions. |
 | `.exec.kernel` | `Kernels` batch primitives: `ScalarKernels` and `VectorKernels`. |
-| `.type` | SQL types and the binary row codec. |
+| `.type` | SQL types (`DataType`, `TypeKind` exist) and the binary row codec. |
 | `.catalog` | Schemas, tables, columns, indexes, sequences, stored in system tables. |
 | `.tx` | MVCC (PostgreSQL-style `xmin`/`xmax`), snapshots, isolation, vacuum. |
-| `.storage` | `PageStore` SPI, buffer pool, heap pages, B+tree, free-space map. |
+| `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file, B+tree (exist); free-space map (planned). |
 | `.wal` | `Wal` SPI, redo log, group commit, checkpoints, recovery. |
 
 Dependencies point downwards only: `sql` → `plan` → `exec` → `catalog`/`tx` → `storage`/`wal`.

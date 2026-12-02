@@ -9,6 +9,9 @@ public final class SqlState {
     /** The requested feature is not supported. */
     public static final String FEATURE_NOT_SUPPORTED = "0A000";
 
+    /** A named object such as a type does not exist. */
+    public static final String UNDEFINED_OBJECT = "42704";
+
     /** The statement is not valid SQL. */
     public static final String SYNTAX_ERROR = "42601";
 

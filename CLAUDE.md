@@ -45,6 +45,15 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
   fields; public types and methods need Javadoc including `@throws` for declared-in-body exceptions;
   declaration order (static fields, instance fields, constructors, methods; inner types last);
   overloads adjacent. Tests are exempt from MagicNumber, Javadoc, MethodLength and MethodName.
+- A record with Javadoc needs a `@param` tag for every component (also nested records).
+- Error Prone warnings are fatal too: no `Enum.ordinal()` (use `EnumMap` or enum fields), no
+  `Boolean.TRUE` where `true` works, `toLowerCase(Locale.ROOT)`.
+- Checkstyle counts every `case` towards complexity: dispatch through `EnumMap`s of handlers or
+  lookup tables instead of large switches (see `sql.parse.QueryParser`).
+- Tests run inside the JPMS module: reflection-based AssertJ features (`usingRecursiveComparison`,
+  `extracting("field")` on non-exported types) fail. Compare records with `equals` or `toString`.
+  `hasFieldOrPropertyWithValue` works on public getters such as `sqlState`.
+- Tests are null-checked by NullAway as well: wrap nullable accessors in `requireNonNull`.
 - `dependency:analyze` fails on unused or undeclared dependencies.
 - Parsers and codecs must be table-driven or split into small methods to respect the complexity limits.
 

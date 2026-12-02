@@ -6,7 +6,29 @@ scripts pass. Error codes are PostgreSQL SQLSTATEs.
 
 ## Supported
 
-Nothing yet.
+Nothing executes yet.
+
+## Parsed (syntax accepted, execution pending)
+
+- Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,
+  `UNION/INTERSECT/EXCEPT [ALL]` (`INTERSECT` binds tighter), `ORDER BY ... [ASC|DESC] [NULLS FIRST|LAST]`,
+  `LIMIT`/`OFFSET` in either order, inner/left/right/full/cross joins with `ON`, comma joins,
+  derived tables (alias required), scalar/`IN`/`EXISTS` subqueries.
+- Expressions: literals (integer, numeric, string, boolean, null, typed such as `DATE '...'`),
+  `+ - * / %`, `||`, comparisons, `AND/OR/NOT`, `IS [NOT] NULL`, `ISNULL`/`NOTNULL`,
+  `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE/ILIKE`, `CASE`, `CAST(x AS t)` and `x::t`, function calls
+  including `f(DISTINCT x)` and `count(*)`, parameters `$n` and `?`.
+- DML: `INSERT ... VALUES | query | DEFAULT VALUES [ON CONFLICT [(cols)] DO NOTHING | DO UPDATE SET ... [WHERE]] [RETURNING]`,
+  `UPDATE ... SET ... [WHERE] [RETURNING]`, `DELETE FROM ... [WHERE] [RETURNING]`, `TRUNCATE [TABLE]`.
+- DDL: `CREATE TABLE [IF NOT EXISTS]` with column constraints (`NOT NULL`, `NULL`, `PRIMARY KEY`,
+  `UNIQUE`, `DEFAULT`, `CHECK`, `REFERENCES`, `GENERATED ... AS IDENTITY`, `SERIAL`/`BIGSERIAL`) and
+  table constraints (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`); `DROP TABLE [IF EXISTS]`;
+  `CREATE [UNIQUE] INDEX [IF NOT EXISTS] [name] ON t (cols [ASC|DESC])`; `DROP INDEX [IF EXISTS]`.
+- Transactions: `BEGIN`/`START TRANSACTION [ISOLATION LEVEL ...]`, `COMMIT`/`END`, `ROLLBACK [TO [SAVEPOINT] s]`,
+  `SAVEPOINT s`, `RELEASE [SAVEPOINT] s`.
+- `EXPLAIN statement`.
+- Lexical rules as PostgreSQL: unquoted identifiers fold to lower case, `"quoted"` identifiers keep
+  case, `''` escapes a quote in strings, `--` and nested `/* */` comments.
 
 ## Planned first surface
 
@@ -32,7 +54,11 @@ Window functions, recursive CTEs, views, triggers, stored procedures, JSON, arra
 
 ## Deviations from PostgreSQL
 
-None decided yet.
+- `VARCHAR(n)`, `CHAR(n)` and `TEXT` are one type family (`TEXT` with an optional length limit);
+  `CHAR(n)` is not blank-padded.
+- `FLOAT` is `DOUBLE PRECISION` regardless of a precision argument.
+- A numeric literal with an exponent (`1e5`) is `NUMERIC`, as in PostgreSQL.
+- Syntax errors report a character position instead of PostgreSQL's separate `LINE`/caret output.
 
 ## Decisions log
 
