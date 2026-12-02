@@ -1,6 +1,5 @@
 package be.imgn.mimir.jdbc;
 
-import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import java.sql.Connection;
 import java.sql.Driver;
@@ -16,6 +15,8 @@ import org.jspecify.annotations.Nullable;
  * The Mimir JDBC driver.
  *
  * <p>URL forms: {@code jdbc:mimir:file:<path>} opens an embedded database stored in a directory.
+ * {@code ?durability=sync|relaxed}, or the connection property {@code durability}, chooses how safe a commit is when it
+ * returns. Connections to the same directory share one database, opened for the first and closed with the last.
  * {@code jdbc:mimir:mem:<name>} and {@code jdbc:mimir://host:port/db} are reserved for in-memory databases and remote
  * servers.
  */
@@ -40,8 +41,7 @@ public final class MimirDriver implements Driver {
         if (!acceptsURL(url)) {
             return null;
         }
-        throw toSqlException(
-                new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "connections are not implemented yet: " + url));
+        return MimirConnection.open(url, info);
     }
 
     @Override
@@ -51,7 +51,10 @@ public final class MimirDriver implements Driver {
 
     @Override
     public DriverPropertyInfo[] getPropertyInfo(String url, @Nullable Properties info) {
-        return new DriverPropertyInfo[0];
+        DriverPropertyInfo durability = new DriverPropertyInfo(JdbcUrl.DURABILITY, "sync");
+        durability.description = "how safe a commit is when it returns";
+        durability.choices = new String[] {"sync", "relaxed"};
+        return new DriverPropertyInfo[] {durability};
     }
 
     @Override
@@ -72,13 +75,5 @@ public final class MimirDriver implements Driver {
     @Override
     public Logger getParentLogger() throws SQLFeatureNotSupportedException {
         throw new SQLFeatureNotSupportedException("java.util.logging is not used", SqlState.FEATURE_NOT_SUPPORTED);
-    }
-
-    /** Converts an engine failure into its JDBC counterpart, keeping the SQLSTATE. */
-    static SQLException toSqlException(MimirException e) {
-        if (SqlState.FEATURE_NOT_SUPPORTED.equals(e.sqlState())) {
-            return new SQLFeatureNotSupportedException(e.getMessage(), e.sqlState(), e);
-        }
-        return new SQLException(e.getMessage(), e.sqlState(), e);
     }
 }

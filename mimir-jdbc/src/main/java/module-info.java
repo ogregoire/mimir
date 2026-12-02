@@ -4,7 +4,7 @@ import java.sql.Driver;
 /** JDBC driver for the Mimir SQL database engine. */
 module be.imgn.mimir.jdbc {
     requires transitive java.sql;
-    requires be.imgn.mimir;
+    requires transitive be.imgn.mimir;
     requires static transitive org.jspecify;
 
     exports be.imgn.mimir.jdbc;

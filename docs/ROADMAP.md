@@ -33,11 +33,11 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
    `Session.prepare(sql, returning)` for generated keys, `OffsetDateTime` parameters.
 3. [x] Catalog through SQL: `information_schema.tables`, `information_schema.columns`,
    `mimir_catalog.index_columns`.
-4. [ ] Driver core: URL and properties, shared databases per directory, `MimirDataSource`,
+4. [x] Driver core: URL and properties, shared databases per directory, `MimirDataSource`,
    connections (autocommit, transactions, savepoints), exception mapping.
 5. [x] Value conversions between engine and JDBC types.
-6. [ ] Statements and result sets.
-7. [ ] Prepared statements: parameters, batches, generated keys.
+6. [x] Statements and result sets.
+7. [x] Prepared statements: parameters, batches, generated keys.
 8. [ ] Database metadata.
 9. [ ] Docs: `docs/JDBC.md`, ADR 0012.
 
