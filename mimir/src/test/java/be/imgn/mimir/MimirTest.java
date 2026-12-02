@@ -283,6 +283,29 @@ class MimirTest {
         assertSqlState(() -> Mimir.open(dir), "XX001");
     }
 
+    @Test
+    void detectsPagesChangedBehindItsBack() throws Exception {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id INT)").close();
+            session.execute("INSERT INTO t VALUES (1)").close();
+        }
+        Path file = dir.resolve("data.mimir");
+        byte[] content = Files.readAllBytes(file);
+        content[content.length - 1] ^= 1;
+        Files.write(file, content);
+        assertSqlState(
+                () -> {
+                    try (Database database = Mimir.open(dir);
+                            Session session = database.connect()) {
+                        text(session.execute("SELECT id FROM t"));
+                        text(session.execute("EXPLAIN SELECT id FROM t WHERE id = 1"));
+                        session.execute("VACUUM").close();
+                    }
+                },
+                "XX001");
+    }
+
     private static void assertSqlState(ThrowingCallable call, String state) {
         assertThatThrownBy(call).isInstanceOf(MimirException.class).hasFieldOrPropertyWithValue("sqlState", state);
     }

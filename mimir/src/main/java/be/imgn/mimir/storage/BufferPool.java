@@ -26,6 +26,7 @@ public final class BufferPool implements AutoCloseable {
     private final Frame[] frames;
     private final LongIntMap[] stripes = new LongIntMap[STRIPE_COUNT];
     private final AtomicInteger hand = new AtomicInteger();
+    private final AtomicInteger evicting = new AtomicInteger();
 
     /**
      * Creates a pool.
@@ -71,6 +72,27 @@ public final class BufferPool implements AutoCloseable {
     }
 
     /**
+     * Pins a page whose content is about to be replaced as a whole: if it is not cached it is not read from the store,
+     * where it may be torn or missing, but starts as zeros.
+     *
+     * @param pageId the page to pin; the store is extended up to it if needed
+     * @return the frame holding the page; the caller must {@link Frame#unpin()} it
+     * @throws MimirException if every frame is pinned
+     */
+    public Frame pinForOverwrite(long pageId) {
+        store.ensure(pageId);
+        while (true) {
+            Frame frame = lookup(pageId);
+            if (frame == null) {
+                frame = load(pageId, false);
+            }
+            if (frame != null) {
+                return frame;
+            }
+        }
+    }
+
+    /**
      * Allocates a new zeroed page in the store and pins it.
      *
      * @return the frame holding the new page; the caller must {@link Frame#unpin()} it
@@ -98,6 +120,9 @@ public final class BufferPool implements AutoCloseable {
             } finally {
                 frame.unpin();
             }
+        }
+        while (evicting.get() > 0) {
+            Thread.onSpinWait();
         }
         store.sync();
     }
@@ -130,8 +155,14 @@ public final class BufferPool implements AutoCloseable {
 
     /** Brings a page into a free frame; returns null if another thread cached it first. */
     private @Nullable Frame load(long pageId, boolean read) {
-        Frame victim = claimVictim();
-        evict(victim);
+        Frame victim;
+        evicting.incrementAndGet();
+        try {
+            victim = claimVictim();
+            evict(victim);
+        } finally {
+            evicting.decrementAndGet();
+        }
         Frame result = null;
         try {
             LongIntMap stripe = stripe(pageId);
@@ -139,6 +170,7 @@ public final class BufferPool implements AutoCloseable {
                 if (stripe.get(pageId) == LongIntMap.ABSENT) {
                     if (read) {
                         store.read(pageId, victim.data());
+                        requireIntact(pageId, victim.data());
                     } else {
                         victim.data().fill((byte) 0);
                     }
@@ -153,6 +185,12 @@ public final class BufferPool implements AutoCloseable {
             }
         }
         return result;
+    }
+
+    private static void requireIntact(long pageId, MemorySegment page) {
+        if (!Page.intact(page)) {
+            throw new MimirException(SqlState.DATA_CORRUPTED, "page " + pageId + " is corrupted: wrong checksum");
+        }
     }
 
     private Frame claimVictim() {
@@ -195,7 +233,10 @@ public final class BufferPool implements AutoCloseable {
         boolean written = false;
         try {
             barrier.beforeWrite(frame.data());
-            store.write(frame.pageId(), frame.data());
+            MemorySegment sealed = MemorySegment.ofArray(new byte[PageStore.PAGE_SIZE]);
+            sealed.copyFrom(frame.data());
+            Page.seal(sealed);
+            store.write(frame.pageId(), sealed);
             written = true;
         } finally {
             if (!written) {

@@ -38,6 +38,7 @@ public final class HeapFile {
         try {
             frame.lockExclusive();
             Page.init(frame.data(), Page.TYPE_HEAP);
+            frame.markDirty();
             frame.unlockExclusive();
             return new HeapFile(pool, frame.pageId(), frame.pageId());
         } finally {
@@ -237,6 +238,7 @@ public final class HeapFile {
         frame.lockExclusive();
         try {
             Page.init(frame.data(), Page.TYPE_HEAP);
+            frame.markDirty();
             return frame.pageId();
         } finally {
             frame.unlockExclusive();

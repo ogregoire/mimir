@@ -39,7 +39,7 @@ public final class Catalog {
     public static final String DEFAULT_SCHEMA = "public";
 
     private static final long MAGIC = 0x014244_52494D494DL;
-    private static final int FORMAT_VERSION = 2;
+    private static final int FORMAT_VERSION = 3;
     private static final long MAGIC_OFFSET = Page.HEADER_SIZE;
     private static final long VERSION_OFFSET = MAGIC_OFFSET + Long.BYTES;
     private static final long HEAD_OFFSET = VERSION_OFFSET + Long.BYTES;

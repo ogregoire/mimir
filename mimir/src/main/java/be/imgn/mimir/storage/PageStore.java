@@ -27,6 +27,13 @@ public interface PageStore extends AutoCloseable {
     long allocate();
 
     /**
+     * Makes sure a page exists, extending the store up to it if needed. Pages added this way read as zeros.
+     *
+     * @param pageId the page that must be readable and writable afterwards
+     */
+    void ensure(long pageId);
+
+    /**
      * Reads a page.
      *
      * @param pageId the page to read

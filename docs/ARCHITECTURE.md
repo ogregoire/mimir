@@ -55,7 +55,7 @@ JDBC URL scheme: `jdbc:mimir:file:<path>` (now); `jdbc:mimir:mem:<name>` and
 
 ## On-disk formats
 
-Format version: **2 (unreleased, may still change without migration)**. All integers are
+Format version: **3 (unreleased, may still change without migration)**. All integers are
 little-endian (`storage.Mem`). Pages are 8192 bytes (`PageStore.PAGE_SIZE`).
 
 ### Page (`storage.Page`) — implemented
@@ -63,7 +63,7 @@ little-endian (`storage.Mem`). Pages are 8192 bytes (`PageStore.PAGE_SIZE`).
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 8 | LSN of the last change |
-| 8 | 4 | checksum (reserved, not computed yet) |
+| 8 | 4 | checksum: CRC32C of the page without this field, set when the page is written and checked when it is read (`XX001`); a page of zeros is valid |
 | 12 | 1 | type: 1 heap, 2 B+tree leaf, 3 B+tree inner |
 | 13 | 1 | B+tree level (0 = leaf) |
 | 14 | 2 | slot count |

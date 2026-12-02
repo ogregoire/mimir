@@ -25,7 +25,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 Goal: a crash at any instant loses no committed work, keeps no uncommitted work and tears no
 page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commit each:
 
-1. [ ] Page checksums (CRC32C, format version 3) and write-path fixes the log depends on: every
+1. [x] Page checksums (CRC32C, format version 3) and write-path fixes the log depends on: every
    page initialisation marks its frame dirty under the latch, `BufferPool.flush` waits for
    evictions in flight, a torn file size is rounded down, pages can be overwritten without
    being read.
@@ -92,7 +92,7 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
   `NATURAL JOIN`, `IS [NOT] TRUE/FALSE/DISTINCT FROM`, row constructors, `E''` strings, dollar
   quoting, three-part names, window functions. Add each with its executor support.
 
-- Storage: page checksums reserved but not computed; B+tree nodes never merge and empty leaves
+- Storage: B+tree nodes never merge and empty leaves
   are not freed, so an index on an ever-increasing column grows although vacuum empties its old
   leaves; dropped objects do not return their pages.
 - Storage: nothing is logged yet; a crash can corrupt a file until milestone 6, and after a crash

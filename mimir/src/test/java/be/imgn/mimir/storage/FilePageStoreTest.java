@@ -2,9 +2,7 @@ package be.imgn.mimir.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import be.imgn.mimir.MimirException;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -68,11 +66,15 @@ class FilePageStoreTest {
     }
 
     @Test
-    void rejectsTornFile() throws IOException {
+    void ignoresATornLastPage() throws IOException {
         Path file = dir.resolve("data");
-        Files.write(file, new byte[100]);
-        assertThatThrownBy(() -> FilePageStore.open(file))
-                .isInstanceOf(MimirException.class)
-                .hasFieldOrPropertyWithValue("sqlState", "XX001");
+        Files.write(file, new byte[PageStore.PAGE_SIZE + 100]);
+        try (FilePageStore store = FilePageStore.open(file)) {
+            assertThat(store.pageCount()).isEqualTo(1);
+            store.ensure(4);
+            assertThat(store.pageCount()).isEqualTo(5);
+            store.ensure(2);
+            assertThat(store.pageCount()).isEqualTo(5);
+        }
     }
 }

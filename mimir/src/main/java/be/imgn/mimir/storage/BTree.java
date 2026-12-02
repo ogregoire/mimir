@@ -43,6 +43,7 @@ public final class BTree {
         frame.lockExclusive();
         try {
             Page.init(frame.data(), Page.TYPE_LEAF);
+            frame.markDirty();
             return new BTree(pool, frame.pageId());
         } finally {
             frame.unlockExclusive();
@@ -282,6 +283,7 @@ public final class BTree {
         try {
             MemorySegment rootPage = rootFrame.data();
             left.data().copyFrom(rootPage);
+            left.markDirty();
             Split split = split(left, key, value);
             int level = Page.level(rootPage);
             Page.init(rootPage, Page.TYPE_INNER);
@@ -307,6 +309,7 @@ public final class BTree {
                     ? splitLeaf(left, right, rightFrame.pageId(), key, value)
                     : splitInner(left, right, key, value);
             leftFrame.markDirty();
+            rightFrame.markDirty();
             return new Split(separator, rightFrame.pageId());
         } finally {
             rightFrame.unlockExclusive();

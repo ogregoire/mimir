@@ -1,6 +1,7 @@
 package be.imgn.mimir.storage;
 
 import java.lang.foreign.MemorySegment;
+import java.util.zip.CRC32C;
 
 /**
  * The slotted page layout shared by heap and index pages, as static accessors over a page segment.
@@ -40,6 +41,7 @@ public final class Page {
     public static final long NO_LINK = -1L;
 
     private static final long LSN = 0;
+    private static final long CHECKSUM = 8;
     private static final long TYPE = 12;
     private static final long LEVEL = 13;
     private static final long SLOT_COUNT = 14;
@@ -64,6 +66,39 @@ public final class Page {
         Mem.u16(page, UPPER, PageStore.PAGE_SIZE);
         page.set(Mem.LONG, LINK, NO_LINK);
         page.set(Mem.LONG, AUX, NO_LINK);
+    }
+
+    /**
+     * Computes the checksum of a page: the CRC32C of everything but the checksum field.
+     *
+     * @param page the page
+     * @return the checksum
+     */
+    public static int checksum(MemorySegment page) {
+        CRC32C crc = new CRC32C();
+        crc.update(page.asSlice(0, CHECKSUM).asByteBuffer());
+        crc.update(page.asSlice(TYPE).asByteBuffer());
+        return (int) crc.getValue();
+    }
+
+    /**
+     * Stores the checksum of a page in its header, as the last step before the page is written.
+     *
+     * @param page the page
+     */
+    public static void seal(MemorySegment page) {
+        page.set(Mem.INT, CHECKSUM, checksum(page));
+    }
+
+    /**
+     * Tells whether a page read from a store is intact: its checksum matches, or it was never written and is all zeros.
+     *
+     * @param page the page
+     * @return whether the content can be trusted
+     */
+    public static boolean intact(MemorySegment page) {
+        return page.get(Mem.INT, CHECKSUM) == checksum(page)
+                || page.mismatch(MemorySegment.ofArray(new byte[PageStore.PAGE_SIZE])) < 0;
     }
 
     /**

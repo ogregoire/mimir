@@ -35,11 +35,6 @@ public final class FilePageStore implements PageStore {
             FileChannel channel = FileChannel.open(
                     path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
             long size = channel.size();
-            if (size % PAGE_SIZE != 0) {
-                channel.close();
-                throw new MimirException(
-                        SqlState.DATA_CORRUPTED, "page file " + path + " has a torn last page (size " + size + ")");
-            }
             return new FilePageStore(path, channel, size / PAGE_SIZE);
         } catch (IOException e) {
             throw new MimirException(SqlState.IO_ERROR, "cannot open page file " + path, e);
@@ -54,6 +49,11 @@ public final class FilePageStore implements PageStore {
     @Override
     public long allocate() {
         return pageCount.getAndIncrement();
+    }
+
+    @Override
+    public void ensure(long pageId) {
+        pageCount.accumulateAndGet(pageId + 1, Math::max);
     }
 
     @Override
