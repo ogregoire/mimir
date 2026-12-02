@@ -6,6 +6,9 @@ import java.lang.foreign.MemorySegment;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongFunction;
+import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * An unordered collection of tuples stored in a chain of heap pages.
@@ -106,6 +109,18 @@ public final class HeapFile {
      * @throws MimirException if the tuple is larger than a page can hold
      */
     public long insert(MemorySegment tuple) {
+        return insert(tuple, null);
+    }
+
+    /**
+     * Stores a tuple and journals a note with the change.
+     *
+     * @param tuple the tuple bytes
+     * @param note computes, from the identifier the tuple gets, the note to journal with the insertion; or null
+     * @return the identifier of the stored tuple
+     * @throws MimirException if the tuple is larger than a page can hold
+     */
+    public long insert(MemorySegment tuple, @Nullable LongFunction<byte[]> note) {
         long size = tuple.byteSize();
         if (size > Page.MAX_ITEM_SIZE) {
             throw new MimirException(
@@ -114,7 +129,7 @@ public final class HeapFile {
         }
         Iterator<Long> pages = reclaimed.iterator();
         while (pages.hasNext()) {
-            long tid = tryInsert(pages.next(), tuple, (int) size);
+            long tid = tryInsert(pages.next(), tuple, note);
             if (tid >= 0) {
                 return tid;
             }
@@ -122,7 +137,7 @@ public final class HeapFile {
         }
         while (true) {
             long target = tail;
-            long tid = tryInsert(target, tuple, (int) size);
+            long tid = tryInsert(target, tuple, note);
             if (tid >= 0) {
                 return tid;
             }
@@ -156,12 +171,26 @@ public final class HeapFile {
      * @return {@code false} if no tuple is stored under {@code tid}
      */
     public boolean modify(long tid, TupleVisitor visitor) {
+        return modify(tid, visitor, null);
+    }
+
+    /**
+     * Lets a visitor change a tuple in place, without changing its length, under an exclusive latch, and journals a
+     * note with the change.
+     *
+     * @param tid the tuple identifier
+     * @param visitor the writer
+     * @param note asked after the visitor ran for the note to journal with the change, which may be null; or null
+     * @return {@code false} if no tuple is stored under {@code tid}
+     */
+    public boolean modify(long tid, TupleVisitor visitor, @Nullable Supplier<byte @Nullable []> note) {
         Frame frame = pool.pin(Tid.page(tid));
         frame.lockExclusive();
         try {
             boolean found = visit(frame.data(), Tid.slot(tid), visitor);
             if (found) {
                 frame.markDirty();
+                frame.note(note == null ? null : note.get());
             }
             return found;
         } finally {
@@ -176,6 +205,16 @@ public final class HeapFile {
      * @param tid the tuple identifier
      */
     public void delete(long tid) {
+        delete(tid, null);
+    }
+
+    /**
+     * Removes a tuple, makes its slot reusable and journals a note with the change.
+     *
+     * @param tid the tuple identifier
+     * @param note the note to journal with the removal, or null
+     */
+    public void delete(long tid, byte @Nullable [] note) {
         Frame frame = pool.pin(Tid.page(tid));
         frame.lockExclusive();
         try {
@@ -183,6 +222,7 @@ public final class HeapFile {
             if (slot < Page.slotCount(frame.data())) {
                 Page.free(frame.data(), slot);
                 frame.markDirty();
+                frame.note(note);
             }
         } finally {
             frame.unlockExclusive();
@@ -221,7 +261,8 @@ public final class HeapFile {
         return true;
     }
 
-    private long tryInsert(long pageId, MemorySegment tuple, int size) {
+    private long tryInsert(long pageId, MemorySegment tuple, @Nullable LongFunction<byte[]> note) {
+        int size = (int) tuple.byteSize();
         Frame frame = pool.pin(pageId);
         frame.lockExclusive();
         try {
@@ -232,7 +273,9 @@ public final class HeapFile {
             }
             MemorySegment.copy(tuple, 0, page, Page.offset(page, slot), size);
             frame.markDirty();
-            return Tid.of(pageId, slot);
+            long tid = Tid.of(pageId, slot);
+            frame.note(note == null ? null : note.apply(tid));
+            return tid;
         } finally {
             frame.unlockExclusive();
             frame.unpin();

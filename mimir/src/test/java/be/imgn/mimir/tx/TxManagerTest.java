@@ -16,13 +16,27 @@ import org.junit.jupiter.api.Test;
 
 class TxManagerTest {
 
-    private final TxManager manager = new TxManager(TxManager.FIRST_XID, limit -> {});
+    private final TxManager manager = new TxManager(TxManager.FIRST_XID, limit -> {}, TxLog.NONE);
 
     private static MemorySegment version(long xmin, int cmin, long xmax, int cmax) {
         MemorySegment tuple = MemorySegment.ofArray(new byte[TupleHeader.SIZE + 4]);
         TupleHeader.init(tuple, xmin, cmin);
         TupleHeader.delete(tuple, 0, xmax, cmax);
         return tuple;
+    }
+
+    private static Undo step(List<String> log, String name) {
+        return new Undo() {
+            @Override
+            public void undo(byte[] compensation) {
+                log.add(name);
+            }
+
+            @Override
+            public byte[] encode() {
+                return new byte[0];
+            }
+        };
     }
 
     @Test
@@ -78,22 +92,22 @@ class TxManagerTest {
     void rollbackUndoesNewestFirstAndSavepointsNest() {
         Transaction tx = manager.begin(Isolation.READ_COMMITTED);
         List<String> log = new ArrayList<>();
-        tx.log(() -> log.add("a"));
+        tx.log(step(log, "a"));
         tx.savepoint("s");
-        tx.log(() -> log.add("b"));
+        tx.log(step(log, "b"));
         tx.savepoint("t");
-        tx.log(() -> log.add("c"));
+        tx.log(step(log, "c"));
         tx.rollbackTo("s");
         assertThat(log).containsExactly("c", "b");
         assertThatThrownBy(() -> tx.rollbackTo("t"))
                 .isInstanceOf(MimirException.class)
                 .hasFieldOrPropertyWithValue("sqlState", "3B001");
-        tx.log(() -> log.add("d"));
+        tx.log(step(log, "d"));
         tx.rollbackTo("s");
         tx.releaseSavepoint("s");
         assertThatThrownBy(() -> tx.releaseSavepoint("s")).isInstanceOf(MimirException.class);
         int mark = tx.mark();
-        tx.log(() -> log.add("e"));
+        tx.log(step(log, "e"));
         tx.undoTo(mark);
         tx.rollback();
         tx.rollback();

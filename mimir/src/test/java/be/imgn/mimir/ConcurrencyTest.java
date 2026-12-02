@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ConcurrencyTest {
 
     private static final int THREADS = 8;
+    private static final DatabaseOptions RELAXED = DatabaseOptions.defaults().durability(Durability.RELAXED);
 
     @TempDir
     Path dir;
@@ -61,7 +62,7 @@ class ConcurrencyTest {
     @Test
     void concurrentIncrementsAreNotLost() throws Exception {
         int rounds = 200;
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session session = database.connect()) {
             session.execute("CREATE TABLE counter (id INT PRIMARY KEY, n INT)").close();
             session.execute("INSERT INTO counter VALUES (1, 0), (2, 0)").close();
@@ -83,7 +84,7 @@ class ConcurrencyTest {
     @Test
     void aUniqueKeyIsGivenToOneWriterOnly() throws Exception {
         int keys = 300;
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session session = database.connect()) {
             session.execute("CREATE TABLE claim (k INT PRIMARY KEY, owner INT, tag TEXT UNIQUE)")
                     .close();
@@ -117,7 +118,7 @@ class ConcurrencyTest {
         long total = accounts * 100L;
         AtomicBoolean done = new AtomicBoolean();
         AtomicInteger transfers = new AtomicInteger();
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session session = database.connect()) {
             session.execute("CREATE TABLE acct (id INT PRIMARY KEY, balance INT NOT NULL)")
                     .close();
@@ -158,7 +159,7 @@ class ConcurrencyTest {
 
     @Test
     void definitionsRunAloneBetweenStatements() throws Exception {
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session session = database.connect()) {
             session.execute("CREATE TABLE t (id INT, v INT)").close();
             onAllThreads(database, (own, thread) -> {
@@ -185,7 +186,7 @@ class ConcurrencyTest {
     @Test
     void repeatableReadTransfersKeepTheTotalWhenRetried() throws Exception {
         int accounts = 6;
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session session = database.connect()) {
             session.execute("CREATE TABLE acct (id INT PRIMARY KEY, balance INT NOT NULL)")
                     .close();
@@ -228,7 +229,7 @@ class ConcurrencyTest {
 
     @Test
     void aDeadlockIsBrokenByFailingOneTransaction() throws Exception {
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session first = database.connect();
                 Session second = database.connect();
                 ExecutorService pool = Executors.newSingleThreadExecutor()) {
@@ -262,7 +263,7 @@ class ConcurrencyTest {
 
     @Test
     void aWriterWaitsForTheTransactionHoldingItsRow() throws Exception {
-        try (Database database = Mimir.open(dir);
+        try (Database database = Mimir.open(dir, RELAXED);
                 Session holder = database.connect();
                 Session waiter = database.connect();
                 Session reader = database.connect();

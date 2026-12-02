@@ -89,6 +89,19 @@ public final class BTree {
      * @throws MimirException if the key is too long
      */
     public boolean insert(MemorySegment key, long value) {
+        return insert(key, value, null);
+    }
+
+    /**
+     * Adds a key and journals a note with the change.
+     *
+     * @param key the key
+     * @param value the value to map it to
+     * @param note the note to journal with the insertion, or null
+     * @return {@code false} if the key is already present, in which case nothing changes
+     * @throws MimirException if the key is too long
+     */
+    public boolean insert(MemorySegment key, long value, byte @Nullable [] note) {
         if (key.byteSize() > MAX_KEY_SIZE) {
             throw new MimirException(
                     SqlState.PROGRAM_LIMIT_EXCEEDED,
@@ -102,13 +115,14 @@ public final class BTree {
             }
             if (Node.insertAt(leaf.data(), Node.position(result), key, value)) {
                 leaf.markDirty();
+                leaf.note(note);
                 return true;
             }
         } finally {
             leaf.unlockExclusive();
             leaf.unpin();
         }
-        return insertWithSplits(key, value);
+        return insertWithSplits(key, value, note);
     }
 
     /**
@@ -135,6 +149,17 @@ public final class BTree {
      * @return {@code false} if the key was absent
      */
     public boolean delete(MemorySegment key) {
+        return delete(key, null);
+    }
+
+    /**
+     * Removes a key and journals a note with the change.
+     *
+     * @param key the key
+     * @param note the note to journal with the removal, or null
+     * @return {@code false} if the key was not present
+     */
+    public boolean delete(MemorySegment key, byte @Nullable [] note) {
         Frame leaf = findLeaf(key, true);
         try {
             int slot = Node.search(leaf.data(), key);
@@ -143,6 +168,7 @@ public final class BTree {
             }
             Page.removeAt(leaf.data(), slot);
             leaf.markDirty();
+            leaf.note(note);
             return true;
         } finally {
             leaf.unlockExclusive();
@@ -214,7 +240,7 @@ public final class BTree {
         }
     }
 
-    private boolean insertWithSplits(MemorySegment key, long value) {
+    private boolean insertWithSplits(MemorySegment key, long value, byte @Nullable [] note) {
         ArrayDeque<Frame> path = new ArrayDeque<>();
         ChangeGroup group = new ChangeGroup(pool);
         boolean done = false;
@@ -235,7 +261,7 @@ public final class BTree {
             if (group.isEmpty()) {
                 release(path);
             } else if (done) {
-                group.commit(null);
+                group.commit(note);
             } else {
                 group.abort();
             }

@@ -245,7 +245,8 @@ class MimirTest {
     }
 
     private static long sizeAfterUpdates(Path directory, int updates) throws Exception {
-        try (Database database = Mimir.open(directory);
+        try (Database database =
+                        Mimir.open(directory, DatabaseOptions.defaults().durability(Durability.RELAXED));
                 Session session = database.connect()) {
             session.execute("CREATE TABLE t (id INT PRIMARY KEY, n INT, pad TEXT)")
                     .close();

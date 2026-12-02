@@ -22,6 +22,7 @@ public final class Transaction {
     private final CountDownLatch end = new CountDownLatch(1);
     private volatile long xid = TupleHeader.NONE;
     private int command;
+    private long firstLsn;
     private boolean ended;
     private @Nullable Snapshot kept;
     private @Nullable Transaction waitingFor;
@@ -127,7 +128,7 @@ public final class Transaction {
      */
     public void undoTo(int mark) {
         for (int i = undo.size() - 1; i >= mark; i--) {
-            undo.remove(i).undo();
+            undo.remove(i).undo(UndoNote.compensation(xid));
         }
     }
 
@@ -162,9 +163,12 @@ public final class Transaction {
         savepoints.subList(find(name), savepoints.size()).clear();
     }
 
-    /** Makes the changes of the transaction visible to snapshots taken from now on, and ends it. */
+    /**
+     * Makes the changes of the transaction visible to snapshots taken from now on, and ends it. If the commit cannot be
+     * recorded in the log the transaction stays in progress.
+     */
     public void commit() {
-        finish();
+        finish(true);
     }
 
     /**
@@ -175,7 +179,7 @@ public final class Transaction {
         if (!ended) {
             undoTo(0);
         }
-        finish();
+        finish(false);
     }
 
     /**
@@ -236,14 +240,21 @@ public final class Transaction {
         waitingFor = other;
     }
 
-    void assigned(long id) {
+    void assigned(long id, long logPosition) {
+        firstLsn = logPosition;
         xid = id;
     }
 
-    private void finish() {
+    /** The end of the log when the transaction got its id: none of its records is older. */
+    long firstLsn() {
+        return firstLsn;
+    }
+
+    private void finish(boolean committed) {
         if (ended) {
             return;
         }
+        manager.record(this, committed);
         ended = true;
         undo.clear();
         savepoints.clear();

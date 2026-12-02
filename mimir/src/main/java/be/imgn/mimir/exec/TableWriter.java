@@ -7,8 +7,10 @@ import be.imgn.mimir.catalog.Index;
 import be.imgn.mimir.catalog.Table;
 import be.imgn.mimir.storage.BTreeCursor;
 import be.imgn.mimir.storage.HeapCursor;
+import be.imgn.mimir.tx.RemoveEntry;
 import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TupleHeader;
+import be.imgn.mimir.tx.UndoNote;
 import be.imgn.mimir.tx.Versions;
 import be.imgn.mimir.type.KeyCodec;
 import be.imgn.mimir.type.RowCodec;
@@ -87,8 +89,10 @@ final class TableWriter {
         for (int i = 0; i < keys.length; i++) {
             Index index = table.indexes().get(i);
             byte[] entry = KeyCodec.withTid(keys[i], tid);
-            index.tree().insert(MemorySegment.ofArray(entry), tid);
-            transaction.log(() -> index.tree().delete(MemorySegment.ofArray(entry)));
+            byte[] note = UndoNote.forward(
+                    transaction.xid(), RemoveEntry.encode(index.tree().rootPage(), entry));
+            index.tree().insert(MemorySegment.ofArray(entry), tid, note);
+            transaction.log(new RemoveEntry(index.tree(), entry));
         }
         return tid;
     }

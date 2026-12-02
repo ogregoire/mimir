@@ -12,7 +12,7 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 
 | Package | Responsibility |
 |---|---|
-| `be.imgn.mimir` | Public API (exists): `Mimir.open(Path)` → `Database` → `Session.execute(sql, params…)` → `Result`; `DataType`/`TypeKind` for metadata; `MimirException` + `SqlState`. `Session.prepare(sql)` → `PreparedQuery` for repeated execution. |
+| `be.imgn.mimir` | Public API (exists): `Mimir.open(Path)` → `Database` → `Session.execute(sql, params…)` → `Result`; `DataType`/`TypeKind` for metadata; `MimirException` + `SqlState`. `Session.prepare(sql)` → `PreparedQuery` for repeated execution; `Mimir.open(Path, DatabaseOptions)` with `Durability.SYNC` (default) or `RELAXED`. |
 | `.engine` | Embedded implementation of the API (exists): `Engine`, `EngineSession` (with the per-session plan cache, ADR 0007), `StreamingResult` (queries, ADR 0009), `MaterializedResult` (everything else). |
 | `.sql.ast` | AST: sealed interfaces of records (exists). |
 | `.sql.parse` | Hand-written lexer and recursive-descent/Pratt parser, table-driven (exists). Entry point `SqlParser`. |

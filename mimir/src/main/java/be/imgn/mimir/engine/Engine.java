@@ -1,6 +1,7 @@
 package be.imgn.mimir.engine;
 
 import be.imgn.mimir.Database;
+import be.imgn.mimir.DatabaseOptions;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
@@ -59,11 +60,12 @@ public final class Engine implements Database {
     private volatile boolean closed;
     private boolean flushed;
 
-    private Engine(FilePageStore store, BufferPool pool, Catalog catalog, FileWal wal) {
+    private Engine(FilePageStore store, BufferPool pool, Catalog catalog, FileWal wal, DatabaseOptions options) {
         this.wal = wal;
         this.store = store;
         this.pool = pool;
-        this.transactions = new TxManager(catalog.nextXid(), catalog::reserveXids);
+        this.transactions =
+                new TxManager(catalog.nextXid(), catalog::reserveXids, new LogRecords(wal, options.durability()));
         this.executor = new Executor(catalog, transactions);
     }
 
@@ -71,10 +73,11 @@ public final class Engine implements Database {
      * Opens or creates the database in a directory.
      *
      * @param directory the database directory
+     * @param options the settings to open it with
      * @return the open database
      * @throws MimirException if the directory cannot be created or does not hold a valid database
      */
-    public static Engine open(Path directory) {
+    public static Engine open(Path directory, DatabaseOptions options) {
         try {
             Files.createDirectories(directory);
         } catch (IOException e) {
@@ -88,7 +91,7 @@ public final class Engine implements Database {
             BufferPool pool = new BufferPool(store, DEFAULT_FRAMES, pageLog);
             pool.journal(pageLog);
             Catalog catalog = Catalog.open(pool, store.pageCount());
-            return new Engine(store, pool, catalog, wal);
+            return new Engine(store, pool, catalog, wal, options);
         } catch (MimirException e) {
             store.close();
             throw e;

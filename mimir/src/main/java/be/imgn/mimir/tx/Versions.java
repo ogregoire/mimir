@@ -26,9 +26,11 @@ public final class Versions {
      */
     public static long insert(HeapFile heap, byte[] tuple, Transaction transaction) {
         MemorySegment segment = MemorySegment.ofArray(tuple);
-        TupleHeader.init(segment, transaction.writeXid(), transaction.command());
-        long tid = heap.insert(segment);
-        transaction.log(() -> heap.delete(tid));
+        long xid = transaction.writeXid();
+        TupleHeader.init(segment, xid, transaction.command());
+        long head = heap.headPage();
+        long tid = heap.insert(segment, stored -> UndoNote.forward(xid, RemoveVersion.encode(head, stored)));
+        transaction.log(new RemoveVersion(heap, tid));
         return tid;
     }
 
@@ -49,20 +51,24 @@ public final class Versions {
         long mine = transaction.writeXid();
         int command = transaction.command();
         long[] found = new long[1];
+        byte[] mark = UndoNote.forward(mine, ClearMark.encode(heap.headPage(), tid));
         long settled = TupleHeader.NONE;
         while (true) {
-            boolean exists = heap.modify(tid, (page, offset, length) -> {
-                found[0] = TupleHeader.xmax(page, offset);
-                if (found[0] == TupleHeader.NONE) {
-                    TupleHeader.delete(page, offset, mine, command);
-                }
-            });
+            boolean exists = heap.modify(
+                    tid,
+                    (page, offset, length) -> {
+                        found[0] = TupleHeader.xmax(page, offset);
+                        if (found[0] == TupleHeader.NONE) {
+                            TupleHeader.delete(page, offset, mine, command);
+                        }
+                    },
+                    () -> found[0] == TupleHeader.NONE ? mark : null);
             if (!exists) {
                 throw new MimirException(SqlState.INTERNAL_ERROR, "a row version in use has disappeared");
             }
             long other = found[0];
             if (other == TupleHeader.NONE) {
-                transaction.log(() -> revive(heap, tid));
+                transaction.log(new ClearMark(heap, tid));
                 return true;
             }
             if (other == mine) {
@@ -111,9 +117,5 @@ public final class Versions {
             into[XMIN] = TupleHeader.xmin(page, offset);
             into[XMAX] = TupleHeader.xmax(page, offset);
         });
-    }
-
-    private static void revive(HeapFile heap, long tid) {
-        heap.modify(tid, (page, offset, length) -> TupleHeader.delete(page, offset, TupleHeader.NONE, 0));
     }
 }

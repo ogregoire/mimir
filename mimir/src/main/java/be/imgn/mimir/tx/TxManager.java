@@ -25,6 +25,7 @@ public final class TxManager {
     private final TreeMap<Long, Transaction> active = new TreeMap<>();
     private final IdentityHashMap<Snapshot, Integer> pins = new IdentityHashMap<>();
     private final XidReservation reservation;
+    private final TxLog log;
     private long next;
     private long reserved;
 
@@ -33,11 +34,13 @@ public final class TxManager {
      *
      * @param next the first transaction id to hand out; every lower id counts as committed
      * @param reservation records ahead of use which ids may have been handed out
+     * @param log records the ends of transactions
      */
-    public TxManager(long next, XidReservation reservation) {
+    public TxManager(long next, XidReservation reservation, TxLog log) {
         this.next = next;
         this.reserved = next;
         this.reservation = reservation;
+        this.log = log;
     }
 
     /**
@@ -178,8 +181,36 @@ public final class TxManager {
             }
             long xid = next++;
             active.put(xid, transaction);
-            transaction.assigned(xid);
+            transaction.assigned(xid, log.position());
             return xid;
+        }
+    }
+
+    /** Records the end of a transaction that has written; a commit returns when it is durable. */
+    void record(Transaction transaction, boolean committed) {
+        long xid = transaction.xid();
+        if (xid == TupleHeader.NONE) {
+            return;
+        }
+        if (committed) {
+            log.committed(xid);
+        } else {
+            log.aborted(xid);
+        }
+    }
+
+    /**
+     * Returns the log position before which no transaction in progress has written a record.
+     *
+     * @return the oldest first position among the transactions in progress, or {@link Long#MAX_VALUE} if none
+     */
+    public long oldestFirstLsn() {
+        synchronized (lock) {
+            long oldest = Long.MAX_VALUE;
+            for (Transaction transaction : active.values()) {
+                oldest = Math.min(oldest, transaction.firstLsn());
+            }
+            return oldest;
         }
     }
 
