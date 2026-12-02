@@ -6,6 +6,9 @@ public final class SqlState {
     /** The length of every SQLSTATE code. */
     public static final int LENGTH = 5;
 
+    /** A column list does not fit the query it names the columns of. */
+    public static final String INVALID_COLUMN_REFERENCE = "42P10";
+
     /** A subquery used as an expression returned more than one row. */
     public static final String CARDINALITY_VIOLATION = "21000";
 

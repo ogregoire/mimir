@@ -28,7 +28,7 @@ final class Planner {
 
     private final Catalog catalog;
     private final ExprCompiler.Params params;
-    private final Map<String, Query> ctes = new HashMap<>();
+    private final Map<String, Query.Cte> ctes = new HashMap<>();
 
     private final ExprCompiler.@Nullable Outer outer;
 
@@ -56,10 +56,7 @@ final class Planner {
 
     Plan query(Query query) {
         for (Query.Cte cte : query.with()) {
-            if (!cte.columns().isEmpty()) {
-                throw unsupported("column lists on common table expressions");
-            }
-            ctes.put(cte.name(), cte.query());
+            ctes.put(cte.name(), cte);
         }
         Plan plan = query.body() instanceof Query.Select select
                 ? select(select, query.orderBy())
@@ -69,10 +66,6 @@ final class Planner {
         }
         Operator limited = new Operators.Limit(plan.root(), count(query.limit()), count(query.offset()));
         return new Plan(limited, plan.names(), plan.types());
-    }
-
-    private static MimirException unsupported(String feature) {
-        return new MimirException(SqlState.FEATURE_NOT_SUPPORTED, feature + " are not supported yet");
     }
 
     private @Nullable Eval count(@Nullable Expr expr) {
@@ -146,11 +139,11 @@ final class Planner {
             Operator result = operation.all() ? all : new Operators.Distinct(all, null, false);
             return new Plan(result, left.names(), left.types());
         }
-        if (operation.all()) {
-            throw unsupported(operation.op() + " ALL");
-        }
         boolean intersect = operation.op() == Query.SetOp.INTERSECT;
-        return new Plan(new Operators.Distinct(left.root(), right.root(), intersect), left.names(), left.types());
+        Operator result = operation.all()
+                ? new Operators.PairOff(left.root(), right.root(), intersect)
+                : new Operators.Distinct(left.root(), right.root(), intersect);
+        return new Plan(result, left.names(), left.types());
     }
 
     /** Sorts a plan by its own output columns, named or numbered. */
@@ -397,14 +390,28 @@ final class Planner {
 
     private Source table(Query.Table ref, @Nullable Expr where) {
         String alias = ref.alias() != null ? ref.alias() : ref.name().name();
-        Query cte = ref.name().schema() == null ? ctes.get(ref.name().name()) : null;
+        Query.Cte cte = ref.name().schema() == null ? ctes.get(ref.name().name()) : null;
         if (cte != null) {
-            Plan plan = query(cte);
+            Plan plan = renamed(query(cte.query()), cte);
             return new Source(plan.root(), plan.scope(alias));
         }
         Table table = catalog.requireTable(ref.name());
         RowSource indexed = where == null ? null : IndexChooser.choose(table, alias, where, params);
         return new Source(indexed != null ? indexed : new Operators.SeqScan(table), Scope.of(table, alias));
+    }
+
+    /** Gives the leading columns of a common table expression the names of its column list. */
+    private static Plan renamed(Plan plan, Query.Cte cte) {
+        List<String> columns = cte.columns();
+        if (columns.size() > plan.names().size()) {
+            throw new MimirException(
+                    SqlState.INVALID_COLUMN_REFERENCE,
+                    "WITH query \"" + cte.name() + "\" has " + plan.names().size() + " columns available but "
+                            + columns.size() + " columns specified");
+        }
+        List<String> names = new ArrayList<>(columns);
+        names.addAll(plan.names().subList(columns.size(), plan.names().size()));
+        return new Plan(plan.root(), names, plan.types());
     }
 
     private record Source(Operator op, Scope scope) {}

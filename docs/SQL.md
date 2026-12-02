@@ -16,7 +16,8 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `TRUNCATE`, all with `RETURNING`.
 - **Queries**: `SELECT [DISTINCT]`, `WHERE`, joins (`INNER`, `LEFT`, `RIGHT`, `FULL`, `CROSS`, comma),
   `GROUP BY`, `HAVING`, `ORDER BY` (expressions, output names, ordinals, `NULLS FIRST/LAST`),
-  `LIMIT`/`OFFSET`, `UNION [ALL]`, `INTERSECT`, `EXCEPT`, `VALUES`, derived tables, non-recursive `WITH`.
+  `LIMIT`/`OFFSET`, `UNION`/`INTERSECT`/`EXCEPT` `[ALL]`, `VALUES`, derived tables, non-recursive `WITH`
+  with optional column lists.
 - **Expressions**: arithmetic, `||`, comparisons, `AND/OR/NOT` with three-valued logic, `IS [NOT] NULL`,
   `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE/ILIKE` (escape `\`), `CASE`, `CAST`/`::`, parameters.
 - **Subqueries**: scalar, `[NOT] IN (query)`, `[NOT] EXISTS`, uncorrelated or correlated at any depth,
@@ -29,8 +30,7 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 
 ## Parsed only (raise `0A000` when executed)
 
-`ON CONFLICT DO UPDATE`, foreign keys, CTE column lists,
-`INTERSECT ALL`/`EXCEPT ALL`, transaction control. The full grammar the parser accepts:
+`ON CONFLICT DO UPDATE`, foreign keys, transaction control. The full grammar the parser accepts:
 
 - Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,
   `UNION/INTERSECT/EXCEPT [ALL]` (`INTERSECT` binds tighter), `ORDER BY ... [ASC|DESC] [NULLS FIRST|LAST]`,

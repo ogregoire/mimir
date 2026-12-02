@@ -542,6 +542,55 @@ final class Operators {
         }
     }
 
+    /**
+     * Multiset semantics over two inputs: every row of the second input pairs off with one equal row of the first, and
+     * either the paired rows ({@code INTERSECT ALL}) or the unpaired ones ({@code EXCEPT ALL}) are kept.
+     */
+    static final class PairOff implements Operator {
+        private final Operator input;
+        private final Operator other;
+        private final boolean keepPaired;
+        private final Map<GroupKey, int[]> unpaired = new HashMap<>();
+
+        PairOff(Operator input, Operator other, boolean keepPaired) {
+            this.input = input;
+            this.other = other;
+            this.keepPaired = keepPaired;
+        }
+
+        @Override
+        public void open(Object[] params) {
+            unpaired.clear();
+            input.open(params);
+            other.open(params);
+            for (Object[] row = other.next(); row != null; row = other.next()) {
+                unpaired.computeIfAbsent(new GroupKey(row), key -> new int[1])[0]++;
+            }
+        }
+
+        @Override
+        public Object @Nullable [] next() {
+            for (Object[] row = input.next(); row != null; row = input.next()) {
+                int[] count = unpaired.get(new GroupKey(row));
+                boolean paired = count != null && count[0] > 0;
+                if (count != null && paired) {
+                    count[0]--;
+                }
+                if (paired == keepPaired) {
+                    return row;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public void explain(StringBuilder out, int depth) {
+            line(out, depth, keepPaired ? "Intersect All" : "Except All");
+            input.explain(out, depth + 1);
+            other.explain(out, depth + 1);
+        }
+    }
+
     /** Produces the rows of its first input, then those of its second: {@code UNION ALL}. */
     static final class Concat implements Operator {
         private final Operator first;

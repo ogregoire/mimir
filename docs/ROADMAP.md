@@ -26,7 +26,7 @@ SQL runs end to end on a file database through the public API (`Mimir.open` → 
 
 Done: runtime values, casts, row codec, index key codec; persistent catalog (meta page + catalog
 heap of `CREATE` statements); expression compiler; operators (seq scan, values, filter, project,
-sort, limit, nested-loop and hash join of every kind, hash aggregate, distinct/intersect/except,
+sort, limit, nested-loop and hash join of every kind, hash aggregate, distinct/intersect/except with `ALL`,
 append); index scans for equality prefixes and ranges (`IndexChooser`); hash keys from the
 equalities of a join condition (`JoinKeys`); one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`
 with defaults, identity, `NOT NULL`, `CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING`;
@@ -36,7 +36,7 @@ scalar, `IN` and `EXISTS` subqueries, correlated or not (`Subqueries`); `CREATE/
 
 Left in this milestone, in order:
 
-1. `ON CONFLICT DO UPDATE`; CTE column lists; `INTERSECT/EXCEPT ALL`.
+1. `ON CONFLICT DO UPDATE`.
 2. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
    A plan is single-use today: an uncorrelated subquery keeps its result for the life of its
    compiled expression, so a cached plan must reset those before each execution.

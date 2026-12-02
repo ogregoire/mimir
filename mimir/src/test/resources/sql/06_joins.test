@@ -174,3 +174,54 @@ cy|ops
 di|NULL
 NULL|eng
 NULL|empty
+
+# INTERSECT ALL and EXCEPT ALL pair rows off one for one; nulls are equal.
+
+query
+SELECT dept_id FROM emp INTERSECT ALL SELECT * FROM (VALUES (1), (1), (1), (2), (NULL), (7)) v ORDER BY 1
+----
+1
+1
+2
+NULL
+
+query
+SELECT * FROM (VALUES (1), (1), (1), (2), (7)) v EXCEPT ALL SELECT dept_id FROM emp ORDER BY 1
+----
+1
+7
+
+query
+SELECT dept_id FROM emp EXCEPT ALL SELECT 1 ORDER BY 1
+----
+1
+2
+NULL
+
+query
+SELECT dept_id FROM emp EXCEPT SELECT 2 ORDER BY 1
+----
+1
+NULL
+
+statement error 42601
+SELECT 1 INTERSECT ALL SELECT 1, 2
+
+# A column list renames the leading columns of a common table expression.
+
+query
+WITH t (a, b) AS (SELECT id, name, dept_id FROM emp WHERE id < 3) SELECT a, t.b, dept_id FROM t ORDER BY a DESC
+----
+2|bob|1
+1|ann|1
+
+query
+WITH v (n) AS (VALUES (1), (2)), w (m) AS (SELECT n * 10 FROM v) SELECT sum(m) FROM w
+----
+30
+
+statement error 42703
+WITH t (a) AS (SELECT id FROM emp) SELECT id FROM t
+
+statement error 42P10
+WITH t (a, b) AS (SELECT id FROM emp) SELECT a FROM t
