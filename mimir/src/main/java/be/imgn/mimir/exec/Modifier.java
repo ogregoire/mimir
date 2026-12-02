@@ -29,21 +29,16 @@ final class Modifier {
 
     Outcome insert(Statement.Insert insert, Object[] values) {
         Table table = catalog.requireTable(insert.table());
-        Statement.OnConflict onConflict = insert.onConflict();
-        if (onConflict != null && !onConflict.updates().isEmpty()) {
-            throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "ON CONFLICT DO UPDATE is not supported yet");
-        }
-        Plan source = new Planner(catalog, params).query(insert.source());
+        Planner planner = new Planner(catalog, params);
+        Plan source = planner.query(insert.source());
         int[] targets = targets(table, insert.columns(), source.types().size());
         Eval[] defaults = defaults(table, targets);
         RowRules rules = new RowRules(table, params);
+        ConflictHandler conflicts = new ConflictHandler(table, insert.onConflict(), rules, planner);
         Returning returning = new Returning(table, table.name(), insert.returning(), params);
         Executor.requireParameters(params.count(), values);
-        source.root().open(values);
         long count = 0;
-        for (Object[] input = source.root().next();
-                input != null;
-                input = source.root().next()) {
+        for (Object[] input : rows(source, values)) {
             Object[] row = new Object[table.columns().size()];
             for (int i = 0; i < row.length; i++) {
                 row[i] = defaults[i] == null ? null : defaults[i].eval(row, values);
@@ -52,24 +47,25 @@ final class Modifier {
                 row[targets[i]] = input[i];
             }
             rules.apply(row, values);
-            if (store(table, row, onConflict != null)) {
+            Object[] stored = conflicts.store(row, values);
+            if (stored != null) {
                 count++;
-                returning.add(row, values);
+                returning.add(stored, values);
             }
         }
         return returning.outcome(count);
     }
 
-    private static boolean store(Table table, Object[] row, boolean skipConflicts) {
-        try {
-            TableWriter.insert(table, row);
-            return true;
-        } catch (MimirException e) {
-            if (skipConflicts && SqlState.UNIQUE_VIOLATION.equals(e.sqlState())) {
-                return false;
-            }
-            throw e;
+    /** Reads the whole source before any row is written, so a statement never sees its own writes. */
+    private static List<Object[]> rows(Plan source, Object[] values) {
+        List<Object[]> rows = new ArrayList<>();
+        source.root().open(values);
+        for (Object[] row = source.root().next();
+                row != null;
+                row = source.root().next()) {
+            rows.add(row);
         }
+        return rows;
     }
 
     /** Maps each source column to the table column it feeds. */
@@ -94,7 +90,7 @@ final class Modifier {
         return targets;
     }
 
-    private static int column(Table table, String name) {
+    static int column(Table table, String name) {
         int index = table.columnIndex(name);
         if (index < 0) {
             throw new MimirException(
@@ -178,7 +174,7 @@ final class Modifier {
         return returning.outcome(matches.size());
     }
 
-    private static DataType unconstrained(DataType type) {
+    static DataType unconstrained(DataType type) {
         return type.kind() == TypeKind.UNKNOWN ? type : DataType.of(type.kind());
     }
 

@@ -12,7 +12,8 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `TEXT`/`VARCHAR(n)`, `BYTEA`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID`; `SERIAL`/`BIGSERIAL`.
 - **DDL**: `CREATE TABLE [IF NOT EXISTS]` with `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `CHECK`,
   identity columns; `DROP TABLE [IF EXISTS]`; `CREATE [UNIQUE] INDEX [IF NOT EXISTS]`, `DROP INDEX [IF EXISTS]`.
-- **DML**: `INSERT ... VALUES | query | DEFAULT VALUES`, `ON CONFLICT DO NOTHING`, `UPDATE`, `DELETE`,
+- **DML**: `INSERT ... VALUES | query | DEFAULT VALUES`, `ON CONFLICT [(columns)] DO NOTHING | DO UPDATE SET ... [WHERE]`
+  (the target names the columns of a unique index; `excluded` is the proposed row), `UPDATE`, `DELETE`,
   `TRUNCATE`, all with `RETURNING`.
 - **Queries**: `SELECT [DISTINCT]`, `WHERE`, joins (`INNER`, `LEFT`, `RIGHT`, `FULL`, `CROSS`, comma),
   `GROUP BY`, `HAVING`, `ORDER BY` (expressions, output names, ordinals, `NULLS FIRST/LAST`),
@@ -30,7 +31,7 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 
 ## Parsed only (raise `0A000` when executed)
 
-`ON CONFLICT DO UPDATE`, foreign keys, transaction control. The full grammar the parser accepts:
+Foreign keys, transaction control. The full grammar the parser accepts:
 
 - Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,
   `UNION/INTERSECT/EXCEPT [ALL]` (`INTERSECT` binds tighter), `ORDER BY ... [ASC|DESC] [NULLS FIRST|LAST]`,

@@ -1,0 +1,123 @@
+# INSERT ... ON CONFLICT with a conflict target, DO NOTHING and DO UPDATE.
+
+statement ok
+CREATE TABLE stock (sku TEXT PRIMARY KEY, qty INT NOT NULL CHECK (qty >= 0), tag TEXT UNIQUE, seen INT DEFAULT 1)
+
+statement ok
+CREATE TABLE pair (a INT, b INT, n INT, UNIQUE (a, b))
+
+statement count 2
+INSERT INTO stock VALUES ('nut', 5, 't1'), ('bolt', 7, 't2')
+
+# The new row is "excluded"; unqualified names mean the stored row.
+
+statement count 2
+INSERT INTO stock (sku, qty) VALUES ('nut', 10), ('gear', 1) ON CONFLICT (sku) DO UPDATE SET qty = qty + excluded.qty, seen = stock.seen + 1
+
+query
+SELECT sku, qty, tag, seen FROM stock ORDER BY sku
+----
+bolt|7|t2|1
+gear|1|NULL|1
+nut|15|t1|2
+
+query
+INSERT INTO stock (sku, qty) VALUES ('nut', 1), ('cog', 2) ON CONFLICT (sku) DO UPDATE SET qty = excluded.qty RETURNING sku, qty, seen
+----
+nut|1|2
+cog|2|1
+
+# WHERE decides whether the conflicting row is updated; skipped rows are not counted.
+
+statement count 1
+INSERT INTO stock (sku, qty) VALUES ('nut', 100), ('bolt', 100) ON CONFLICT (sku) DO UPDATE SET qty = excluded.qty WHERE stock.qty < 5
+
+query
+SELECT sku, qty FROM stock WHERE sku IN ('nut', 'bolt') ORDER BY sku
+----
+bolt|7
+nut|100
+
+# DO NOTHING with a target only forgives conflicts on that target.
+
+statement count 0
+INSERT INTO stock (sku, qty) VALUES ('nut', 0) ON CONFLICT (sku) DO NOTHING
+
+statement error 23505
+INSERT INTO stock (sku, qty, tag) VALUES ('new', 0, 't1') ON CONFLICT (sku) DO NOTHING
+
+statement count 0
+INSERT INTO stock (sku, qty, tag) VALUES ('new', 0, 't1') ON CONFLICT (tag) DO NOTHING
+
+statement count 0
+INSERT INTO stock (sku, qty, tag) VALUES ('new', 0, 't1') ON CONFLICT DO NOTHING
+
+# The updated row must still satisfy every constraint.
+
+statement error 23514
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT (sku) DO UPDATE SET qty = -1
+
+statement error 23502
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT (sku) DO UPDATE SET qty = NULL
+
+statement error 23505
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT (sku) DO UPDATE SET tag = 't2'
+
+statement error 21000
+INSERT INTO stock (sku, qty) VALUES ('nut', 1), ('nut', 2) ON CONFLICT (sku) DO UPDATE SET qty = excluded.qty
+
+statement error 21000
+INSERT INTO stock (sku, qty) VALUES ('twice', 1), ('twice', 2) ON CONFLICT (sku) DO UPDATE SET qty = excluded.qty
+
+# The target must name a unique index, columns in any order.
+
+statement error 42P10
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT (qty) DO NOTHING
+
+statement error 42703
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT (nope) DO NOTHING
+
+statement error 42601
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT DO UPDATE SET qty = 1
+
+statement error 42703
+INSERT INTO stock (sku, qty) VALUES ('nut', 1) ON CONFLICT (sku) DO UPDATE SET qty = excluded.nope
+
+statement count 3
+INSERT INTO pair VALUES (1, 1, 1), (1, 2, 1), (NULL, 1, 1)
+
+statement count 3
+INSERT INTO pair VALUES (1, 2, 5), (2, 1, 5), (NULL, 1, 5) ON CONFLICT (b, a) DO UPDATE SET n = pair.n + excluded.n
+
+query
+SELECT a, b, n FROM pair ORDER BY a NULLS LAST, b, n
+----
+1|1|1
+1|2|6
+2|1|5
+NULL|1|1
+NULL|1|5
+
+# Subqueries and a query as the source; the source is read before anything is written.
+
+statement count 5
+INSERT INTO pair SELECT a, b, n FROM pair ON CONFLICT (a, b) DO UPDATE SET n = (SELECT max(n) FROM pair) + excluded.n
+
+query
+SELECT a, b, n FROM pair ORDER BY a NULLS LAST, b, n
+----
+1|1|7
+1|2|12
+2|1|11
+NULL|1|1
+NULL|1|1
+NULL|1|5
+NULL|1|5
+
+statement count 7
+INSERT INTO pair SELECT a + 10, b, n FROM pair
+
+query
+SELECT count(*) FROM pair
+----
+14

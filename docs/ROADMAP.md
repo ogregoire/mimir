@@ -29,18 +29,17 @@ heap of `CREATE` statements); expression compiler; operators (seq scan, values, 
 sort, limit, nested-loop and hash join of every kind, hash aggregate, distinct/intersect/except with `ALL`,
 append); index scans for equality prefixes and ranges (`IndexChooser`); hash keys from the
 equalities of a join condition (`JoinKeys`); one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`
-with defaults, identity, `NOT NULL`, `CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING`;
+with defaults, identity, `NOT NULL`, `CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING/UPDATE`;
 scalar, `IN` and `EXISTS` subqueries, correlated or not (`Subqueries`); `CREATE/DROP TABLE/INDEX`;
 `EXPLAIN` for queries; SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
 `SqlScriptTest`).
 
 Left in this milestone, in order:
 
-1. `ON CONFLICT DO UPDATE`.
-2. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
+1. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
    A plan is single-use today: an uncorrelated subquery keeps its result for the life of its
    compiled expression, so a cached plan must reset those before each execution.
-3. Scalar `Kernels` (see ADR 0005) once operators work on batches.
+2. Scalar `Kernels` (see ADR 0005) once operators work on batches.
 
 ## Known gaps left behind on purpose
 

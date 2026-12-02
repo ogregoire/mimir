@@ -15,9 +15,15 @@ final class Scope {
     static final Scope EMPTY = new Scope(List.of());
 
     private final List<Entry> entries;
+    private final int unqualified;
 
     Scope(List<Entry> entries) {
+        this(entries, entries.size());
+    }
+
+    private Scope(List<Entry> entries, int unqualified) {
         this.entries = List.copyOf(entries);
+        this.unqualified = unqualified;
     }
 
     static Scope of(Table table, String qualifier) {
@@ -34,6 +40,13 @@ final class Scope {
         return new Scope(all);
     }
 
+    /** Appends columns that only a qualified reference can name, such as those of {@code excluded}. */
+    Scope plusQualifiedOnly(Scope other) {
+        List<Entry> all = new ArrayList<>(entries);
+        all.addAll(other.entries);
+        return new Scope(all, entries.size());
+    }
+
     List<Entry> entries() {
         return entries;
     }
@@ -45,8 +58,8 @@ final class Scope {
     /** Counts the columns a reference could mean. */
     int matches(@Nullable String qualifier, String name) {
         int count = 0;
-        for (Entry entry : entries) {
-            if (entry.name().equals(name) && (qualifier == null || qualifier.equals(entry.qualifier()))) {
+        for (int i = 0; i < entries.size(); i++) {
+            if (names(i, qualifier, name)) {
                 count++;
             }
         }
@@ -57,8 +70,7 @@ final class Scope {
     int resolve(@Nullable String qualifier, String name) {
         int found = -1;
         for (int i = 0; i < entries.size(); i++) {
-            Entry entry = entries.get(i);
-            if (entry.name().equals(name) && (qualifier == null || qualifier.equals(entry.qualifier()))) {
+            if (names(i, qualifier, name)) {
                 if (found >= 0) {
                     throw new MimirException(
                             SqlState.AMBIGUOUS_COLUMN, "column reference \"" + name + "\" is ambiguous");
@@ -71,6 +83,12 @@ final class Scope {
             throw new MimirException(SqlState.UNDEFINED_COLUMN, "column \"" + shown + "\" does not exist");
         }
         return found;
+    }
+
+    private boolean names(int index, @Nullable String qualifier, String name) {
+        Entry entry = entries.get(index);
+        return entry.name().equals(name)
+                && (qualifier == null ? index < unqualified : qualifier.equals(entry.qualifier()));
     }
 
     /** A visible column. */

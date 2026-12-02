@@ -38,8 +38,8 @@ final class TableWriter {
         table.heap().delete(tid);
     }
 
-    /** Replaces a row; if the new row duplicates a unique key the old one is left untouched. */
-    static void update(Table table, long tid, Object[] oldRow, Object[] newRow) {
+    /** Replaces a row and returns its new identifier; if it duplicates a unique key the old row is left untouched. */
+    static long update(Table table, long tid, Object[] oldRow, Object[] newRow) {
         byte[][] oldKeys = keys(table, oldRow);
         byte[][] newKeys = keys(table, newRow);
         for (int i = 0; i < oldKeys.length; i++) {
@@ -60,6 +60,7 @@ final class TableWriter {
         for (int i = 0; i < newKeys.length; i++) {
             addEntry(table.indexes().get(i), newKeys[i], newTid);
         }
+        return newTid;
     }
 
     /** Adds an existing row to one index, as when the index is built. */
