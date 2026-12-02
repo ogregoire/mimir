@@ -11,10 +11,11 @@ Read this first when resuming. Update it in the same commit as the work it descr
 - [x] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
 - [x] **6. Durability** — WAL, group commit, checkpoints, crash recovery, page checksums.
 - [x] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
-- [ ] **8. Performance check** — benchmark harness, profiles, and a review with numbers of the
+- [x] **8. Performance check** — benchmark harness, profiles, and a review with numbers of the
   structural choices that are expensive to change, each ending in a recorded decision.
-- [ ] **9. Performance pass** — batch operators, scalar `Kernels` and `VectorKernels` (ADR 0005),
-  bytecode-compiled expressions, and what milestone 8 decides to change.
+- [ ] **9. Performance pass** — the hot spots milestone 8 measured, heap-only updates, operation
+  records in the log (ADR 0013); then batch operators, scalar `Kernels` and `VectorKernels`
+  (ADR 0005) and bytecode-compiled expressions.
 
 ADRs written before 2026-12-02 say "milestone 8" for what is now milestone 9.
 
@@ -24,27 +25,44 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 - Network server and remote `Session` for the JDBC driver.
 - Window functions, recursive CTEs, views, triggers, procedures, JSON, arrays.
 
-## Current milestone: 8. Performance check
+## Current milestone: 9. Performance pass
 
-In progress.
+Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
+each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.
 
-Nothing had been measured so far; designs were chosen for correctness. Steps:
+- [ ] **Index seek without copying the leaf.** `BTreeCursor` allocates 8 KiB and copies a page
+  for every seek: 50 % of a point lookup, 95 % of its allocation.
+- [ ] **Commit path.** `RELAXED`: no write call per commit (32 % of an update, 77 % of an
+  insert); flush by size and from a background thread, which also spares evictions from forcing
+  the log. `SYNC`: one force for all waiting commits (today 1.3 to 2.2 commits per force at 16
+  threads), waiters woken together instead of queueing on the flush lock.
+- [ ] **Per-statement overhead.** Ask for due vacuums without listing every table (8 % of an
+  update); look for the same kind of cost in the profiles once the larger ones are gone.
+- [ ] **Writers in parallel.** Replace the lock per table around unique checks and row storage
+  (63 to 80 % of writers' waiting; 4 threads are slower than 1) by protection per key.
+- [ ] **Vacuum out of the foreground.** No whole-table scan in the session that crosses the
+  threshold (15 to 27 % of update time).
+- [ ] **Heap-only updates and page pruning** (ADR 0013, decision 1; data format 4): no index
+  entries for a new version when no indexed column changes and it fits its page.
+- [ ] **Operation records in the log** (ADR 0013, decision 4): slotted-page operations instead
+  of byte differences; whole pages after a checkpoint stay.
+- [ ] **Decode only the columns a query reads** (76 % of a full scan).
+- [ ] **Buffer pool size** as a `DatabaseOptions` setting, and a benchmark on data larger than
+  memory.
+- [ ] **Batch operators, `Kernels` and `VectorKernels` (ADR 0005), compiled expressions** — what
+  this milestone was first meant for, now last: scans already run at 7 million rows per second.
 
-- [x] Benchmark module `mimir-benchmarks` (sources in `src/benchmarks/java`, run by hand, never by
-  the build): plain JDK, no JMH, written against the exported API and the JDBC driver only.
-  Scenarios: raw force rate, load, point lookup, range, full scan, single-row insert and update,
-  a transaction of two reads and two updates, the same through JDBC; on 1 and 4 threads (16 for
-  `SYNC` commits), under `SYNC` and `RELAXED`. For the structural review: updates with 0, 1 and
-  3 secondary indexes, lookups of a row with dead versions, bytes per row in the data file and
-  in the log, log bytes per change after a checkpoint, a table larger than the buffer pool.
-  Optional Flight Recorder profile and summary per measurement (execution, allocation, lock
-  waits, file forces).
-- [x] Run them and record the results, with hardware and filesystem, in `docs/BENCHMARKS.md`.
-- [ ] A written review of the structural choices that are expensive to change — versions in the
-  heap with an index entry per version, heap plus secondary primary-key index, 24-byte tuple
-  header, page-diff journaling with full page images — giving for each the measured cost of the
-  current choice, an estimate for the alternative, and a recorded decision: keep, or change in
-  milestone 9. Then milestone 9 reordered by measured impact.
+Kept as they are (ADR 0013): the heap with a separate primary-key index, and the 24-byte tuple
+header.
+
+## Milestone 8 as delivered
+
+Module `mimir-benchmarks` (sources in `src/benchmarks/java`, run by hand, never by the build;
+plain JDK, no JMH; the exported API and the JDBC driver only) with throughput scenarios on 1, 4
+and 16 threads under `SYNC` and `RELAXED`, scenarios that put numbers on structural choices, and
+an optional Flight Recorder profile per measurement summarised as text (execution, allocation,
+lock waits, file forces). Baseline results and profiles in `docs/BENCHMARKS.md`; the review of
+the four structural choices, with two kept and two to change, in ADR 0013. No engine change.
 
 ## Milestone 7 as delivered
 

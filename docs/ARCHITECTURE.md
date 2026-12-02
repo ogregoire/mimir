@@ -7,6 +7,8 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 
 - `mimir` (`module be.imgn.mimir`) — the engine. Exports only `be.imgn.mimir`. No `java.sql`.
 - `mimir-jdbc` (`module be.imgn.mimir.jdbc`) — the JDBC driver, written against `be.imgn.mimir` only.
+- `mimir-benchmarks` (`module be.imgn.mimir.benchmarks`) — benchmarks run by hand (`docs/BENCHMARKS.md`),
+  written against `be.imgn.mimir` and the driver only; sources in `src/benchmarks/java`.
 
 ## Layers of `mimir` *(planned unless noted)*
 
