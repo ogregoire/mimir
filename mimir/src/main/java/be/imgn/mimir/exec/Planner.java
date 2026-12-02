@@ -370,13 +370,9 @@ final class Planner {
         Source right = from(join.right());
         Scope scope = left.scope().plus(right.scope());
         Eval condition = join.on() == null ? null : new ExprCompiler(scope, params).condition(join.on(), "JOIN/ON");
-        Operator op = new Operators.Join(
-                left.op(),
-                right.op(),
-                join.kind(),
-                condition,
-                left.scope().size(),
-                right.scope().size());
+        JoinKeys keys = JoinKeys.of(join.on(), left.scope(), right.scope(), params);
+        Operator op = new Operators.Join(left.op(), right.op(), join.kind(), condition, keys.left(), keys.right())
+                .widths(left.scope().size(), right.scope().size());
         return new Source(op, scope);
     }
 

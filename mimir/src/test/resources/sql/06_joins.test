@@ -121,3 +121,56 @@ SELECT 1 UNION SELECT 1, 2
 
 statement error 42601
 SELECT * FROM (SELECT 1)
+
+# Equality conditions use a hash join; anything else a nested loop.
+
+query
+EXPLAIN SELECT 1 FROM emp e JOIN dept d ON e.dept_id = d.id AND d.name <> 'x'
+----
+Project (1 columns)
+  Hash INNER Join
+    Seq Scan on emp
+    Seq Scan on dept
+
+query
+EXPLAIN SELECT 1 FROM emp e JOIN dept d ON e.dept_id < d.id
+----
+Project (1 columns)
+  Nested Loop INNER Join
+    Seq Scan on emp
+    Seq Scan on dept
+
+query
+SELECT e.name, d.name FROM emp e JOIN dept d ON d.id = e.dept_id AND d.name <> 'ops' ORDER BY e.id
+----
+ann|eng
+bob|eng
+
+query
+SELECT e.name, d.name FROM emp e JOIN dept d ON e.dept_id + 1 = d.id ORDER BY e.id, d.id
+----
+ann|ops
+bob|ops
+cy|empty
+
+query
+SELECT e.name, d.name FROM emp e JOIN dept d ON e.dept_id = d.id + 0.0 ORDER BY e.id
+----
+ann|eng
+bob|eng
+cy|ops
+
+query
+SELECT a.id, b.id FROM emp a JOIN emp b ON a.dept_id = b.dept_id AND a.id < b.id
+----
+1|2
+
+query
+SELECT e.name, d.name FROM emp e FULL JOIN dept d ON e.dept_id = d.id AND d.id > 1 ORDER BY e.id NULLS LAST, d.id
+----
+ann|NULL
+bob|NULL
+cy|ops
+di|NULL
+NULL|eng
+NULL|empty

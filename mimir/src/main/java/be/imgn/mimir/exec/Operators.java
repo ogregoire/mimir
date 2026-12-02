@@ -7,6 +7,7 @@ import be.imgn.mimir.type.RowCodec;
 import be.imgn.mimir.type.Values;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -270,14 +271,20 @@ final class Operators {
         }
     }
 
-    /** Nested-loop join of every kind; the right input is materialised. */
+    /**
+     * Join of every kind; the right input is materialised.
+     *
+     * <p>Without keys every pair of rows is tested (nested loop). With keys the right rows are hashed on theirs and
+     * each left row only meets the right rows with an equal key; the join condition is still evaluated in full on those
+     * candidates.
+     */
     static final class Join implements Operator {
         private final Operator left;
         private final Operator right;
         private final Query.JoinKind kind;
         private final @Nullable Eval condition;
-        private final int leftWidth;
-        private final int rightWidth;
+        private int leftWidth;
+        private int rightWidth;
         private Object[] params = NO_VALUES;
         private List<Object[]> rightRows = List.of();
         private boolean[] rightMatched = new boolean[0];
@@ -285,20 +292,31 @@ final class Operators {
         private boolean leftMatched;
         private int rightIndex;
         private boolean leftDone;
+        private final Eval[] leftKeys;
+        private final Eval[] rightKeys;
+        private final Map<GroupKey, List<Integer>> buckets = new HashMap<>();
+        private @Nullable List<Integer> candidates;
 
         Join(
                 Operator left,
                 Operator right,
                 Query.JoinKind kind,
                 @Nullable Eval condition,
-                int leftWidth,
-                int rightWidth) {
+                Eval[] leftKeys,
+                Eval[] rightKeys) {
+            this.leftKeys = leftKeys;
+            this.rightKeys = rightKeys;
             this.left = left;
             this.right = right;
             this.kind = kind;
             this.condition = condition;
-            this.leftWidth = leftWidth;
-            this.rightWidth = rightWidth;
+        }
+
+        /** Sets the widths of the two inputs, needed to null-extend unmatched rows. */
+        Join widths(int leftColumns, int rightColumns) {
+            leftWidth = leftColumns;
+            rightWidth = rightColumns;
+            return this;
         }
 
         @Override
@@ -307,7 +325,12 @@ final class Operators {
             left.open(values);
             right.open(values);
             List<Object[]> rows = new ArrayList<>();
+            buckets.clear();
             for (Object[] row = right.next(); row != null; row = right.next()) {
+                GroupKey key = key(rightKeys, row);
+                if (key != null) {
+                    buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(rows.size());
+                }
                 rows.add(row);
             }
             rightRows = rows;
@@ -321,10 +344,12 @@ final class Operators {
         public Object @Nullable [] next() {
             while (!leftDone) {
                 if (leftRow == null) {
-                    leftRow = left.next();
+                    Object[] outer = left.next();
+                    leftRow = outer;
                     leftMatched = false;
                     rightIndex = 0;
-                    leftDone = leftRow == null;
+                    leftDone = outer == null;
+                    candidates = outer == null || leftKeys.length == 0 ? null : candidates(outer);
                 } else {
                     Object[] result = probe(leftRow);
                     if (result != null) {
@@ -337,15 +362,18 @@ final class Operators {
 
         @Override
         public void explain(StringBuilder out, int depth) {
-            line(out, depth, "Nested Loop " + kind + " Join");
+            line(out, depth, (leftKeys.length == 0 ? "Nested Loop " : "Hash ") + kind + " Join");
             left.explain(out, depth + 1);
             right.explain(out, depth + 1);
         }
 
         /** Returns the next match of a left row, or its null-extended form, or null when it is used up. */
         private Object @Nullable [] probe(Object[] outer) {
-            while (rightIndex < rightRows.size()) {
-                int index = rightIndex++;
+            List<Integer> subset = candidates;
+            int limit = subset == null ? rightRows.size() : subset.size();
+            while (rightIndex < limit) {
+                int index = subset == null ? rightIndex : subset.get(rightIndex);
+                rightIndex++;
                 Object[] joined = concat(outer, rightRows.get(index));
                 if (condition == null || Boolean.TRUE.equals(condition.eval(joined, params))) {
                     leftMatched = true;
@@ -356,6 +384,27 @@ final class Operators {
             leftRow = null;
             boolean preserve = kind == Query.JoinKind.LEFT || kind == Query.JoinKind.FULL;
             return preserve && !leftMatched ? concat(outer, new Object[rightWidth]) : null;
+        }
+
+        /** The key of a row, or null if the join has no keys or a key column is null. */
+        private @Nullable GroupKey key(Eval[] keys, Object[] row) {
+            if (keys.length == 0) {
+                return null;
+            }
+            Object[] values = new Object[keys.length];
+            for (int i = 0; i < keys.length; i++) {
+                values[i] = keys[i].eval(row, params);
+                if (values[i] == null) {
+                    return null;
+                }
+            }
+            return new GroupKey(values);
+        }
+
+        private List<Integer> candidates(Object[] outer) {
+            GroupKey key = key(leftKeys, outer);
+            List<Integer> found = key == null ? null : buckets.get(key);
+            return found == null ? List.of() : found;
         }
 
         private Object @Nullable [] unmatchedRight() {

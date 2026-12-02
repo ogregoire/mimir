@@ -26,23 +26,20 @@ SQL runs end to end on a file database through the public API (`Mimir.open` → 
 
 Done: runtime values, casts, row codec, index key codec; persistent catalog (meta page + catalog
 heap of `CREATE` statements); expression compiler; operators (seq scan, values, filter, project,
-sort, limit, nested-loop join of every kind, hash aggregate, distinct/intersect/except, append);
-one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` with defaults, identity, `NOT NULL`,
-`CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING`; `CREATE/DROP TABLE/INDEX`;
+sort, limit, nested-loop and hash join of every kind, hash aggregate, distinct/intersect/except,
+append); index scans for equality prefixes and ranges (`IndexChooser`); hash keys from the
+equalities of a join condition (`JoinKeys`); one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`
+with defaults, identity, `NOT NULL`, `CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING`;
+`CREATE/DROP TABLE/INDEX`;
 `EXPLAIN` for queries; SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
 `SqlScriptTest`).
 
 Left in this milestone, in order:
 
-1. **Index scans**: the planner never reads an index yet (indexes only enforce uniqueness). Pick
-   an index when `WHERE` has `col = value` conjuncts covering a key prefix (then ranges), keep the
-   whole predicate as a residual filter, show it in `EXPLAIN`. Entries are `key ++ tid`, so seek
-   to the encoded prefix and stop when the prefix no longer matches.
-2. **Hash join** for equality conditions (the nested loop is O(n·m)).
-3. **Subqueries in expressions**: scalar, `IN (query)`, `EXISTS` (uncorrelated first).
-4. `ON CONFLICT DO UPDATE`; CTE column lists; `INTERSECT/EXCEPT ALL`.
-5. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
-6. Scalar `Kernels` (see ADR 0005) once operators work on batches.
+1. **Subqueries in expressions**: scalar, `IN (query)`, `EXISTS` (uncorrelated first).
+2. `ON CONFLICT DO UPDATE`; CTE column lists; `INTERSECT/EXCEPT ALL`.
+3. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
+4. Scalar `Kernels` (see ADR 0005) once operators work on batches.
 
 ## Known gaps left behind on purpose
 

@@ -42,6 +42,17 @@ final class Scope {
         return entries.size();
     }
 
+    /** Counts the columns a reference could mean. */
+    int matches(@Nullable String qualifier, String name) {
+        int count = 0;
+        for (Entry entry : entries) {
+            if (entry.name().equals(name) && (qualifier == null || qualifier.equals(entry.qualifier()))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /** Finds the position of a column, which must exist and be unambiguous. */
     int resolve(@Nullable String qualifier, String name) {
         int found = -1;
