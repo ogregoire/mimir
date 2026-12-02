@@ -80,3 +80,4 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 - `docs/SQL.md` — supported dialect and deviations from PostgreSQL.
 - `docs/decisions/` — architecture decision records.
 - `docs/BENCHMARKS.md` — dated benchmark results (from milestone 8).
+- `docs/JDBC.md` — driver URL, type mapping, behaviour and limits (from milestone 7).

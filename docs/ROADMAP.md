@@ -11,8 +11,12 @@ Read this first when resuming. Update it in the same commit as the work it descr
 - [x] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
 - [x] **6. Durability** — WAL, group commit, checkpoints, crash recovery, page checksums.
 - [ ] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
-- [ ] **8. Performance pass** — benchmark harness, batch operators, scalar `Kernels` and `VectorKernels`
-  (ADR 0005), bytecode-compiled expressions.
+- [ ] **8. Performance check** — benchmark harness, profiles, and a review with numbers of the
+  structural choices that are expensive to change, each ending in a recorded decision.
+- [ ] **9. Performance pass** — batch operators, scalar `Kernels` and `VectorKernels` (ADR 0005),
+  bytecode-compiled expressions, and what milestone 8 decides to change.
+
+ADRs written before 2026-12-02 say "milestone 8" for what is now milestone 9.
 
 Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`):
 
@@ -22,12 +26,35 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 
 ## Current milestone: 7. JDBC
 
-Not started. `mimir-jdbc` only has the driver stub. To plan when resuming: connections over
-`Mimir.open` (URL `jdbc:mimir:file:<path>`, a property for `Durability`), statements and prepared
-statements over `Session`/`PreparedQuery`, result sets over `Result`, autocommit and transaction
-control mapped to `BEGIN`/`COMMIT`/`ROLLBACK`, savepoints, isolation levels, metadata. The driver
-may only use the exported `be.imgn.mimir` API; note what that API lacks as it shows (parameter and
-column metadata before execution, generated keys, cancellation, catalog listing).
+`mimir-jdbc` over the exported API only. Steps, in order, one commit each:
+
+1. [ ] Exclusive lock on the data file: a directory cannot be opened twice (`55006`).
+2. [ ] Public API additions the driver needs: `PreparedQuery.kind()` (`StatementKind`),
+   `Session.prepare(sql, returning)` for generated keys, `OffsetDateTime` parameters.
+3. [ ] Catalog through SQL: `information_schema.tables`, `information_schema.columns`,
+   `mimir_catalog.index_columns`.
+4. [ ] Driver core: URL and properties, shared databases per directory, `MimirDataSource`,
+   connections (autocommit, transactions, savepoints), exception mapping.
+5. [ ] Value conversions between engine and JDBC types.
+6. [ ] Statements and result sets.
+7. [ ] Prepared statements: parameters, batches, generated keys.
+8. [ ] Database metadata.
+9. [ ] Docs: `docs/JDBC.md`, ADR 0012.
+
+Decided: with autocommit off, a `CREATE`/`DROP`/`VACUUM` commits the open transaction and runs
+on its own (as Oracle and MySQL do), because the engine refuses them inside a block.
+
+## Milestone 8, planned: performance check
+
+Nothing has been measured so far; designs were chosen for correctness. Before the performance
+pass: a benchmark harness without JMH (a tagged JUnit class kept out of `verify`, writing a
+file; JFR for profiles) covering point lookups, single-row inserts and updates and a small mixed
+transaction, at 1 and 8 threads, under `SYNC` and `RELAXED`, with hardware and filesystem
+noted; results in `docs/BENCHMARKS.md`. Then a written review of the structural choices that are
+expensive to change — versions in the heap with an index entry per version, heap plus secondary
+primary-key index, 24-byte tuple header, page-diff journaling with full page images — giving
+for each the measured cost of the current choice, an estimate for the alternative, and a
+recorded decision: keep, or change in milestone 9.
 
 ## Milestone 6 as delivered
 
@@ -90,14 +117,14 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
   are not freed, so an index on an ever-increasing column grows although vacuum empties its old
   leaves; dropped objects do not return their pages.
 - Durability: journaling copies and compares a page for every exclusive latch, and logs whole
-  pages after each checkpoint; explicit records are left to milestone 8. Checkpoints and vacuum
+  pages after each checkpoint; explicit records are left to milestone 9. Checkpoints and vacuum
   run in the session that commits, not in the background. A long transaction holds back log
   truncation; `CREATE INDEX` logs its whole build without a checkpoint. No backup or
   point-in-time recovery. Crash tests simulate crashes; none kills a real process.
 - Transactions: inserts into a table with unique indexes are serialised by one lock per table;
   the undo log of a transaction is held in memory; no `SERIALIZABLE`, no `SELECT ... FOR UPDATE`,
   no lock or statement timeouts (ADR 0010).
-- `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 8.
+- `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 9.
 
 ## Open questions for the user
 
