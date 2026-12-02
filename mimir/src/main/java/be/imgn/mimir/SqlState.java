@@ -15,6 +15,9 @@ public final class SqlState {
     /** A resource such as the buffer pool is exhausted. */
     public static final String INSUFFICIENT_RESOURCES = "53000";
 
+    /** A value or object exceeds a limit of the implementation. */
+    public static final String PROGRAM_LIMIT_EXCEEDED = "54000";
+
     /** An I/O operation on the underlying storage failed. */
     public static final String IO_ERROR = "58030";
 
