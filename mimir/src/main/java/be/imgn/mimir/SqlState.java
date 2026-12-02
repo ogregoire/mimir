@@ -6,6 +6,9 @@ public final class SqlState {
     /** The length of every SQLSTATE code. */
     public static final int LENGTH = 5;
 
+    /** A subquery used as an expression returned more than one row. */
+    public static final String CARDINALITY_VIOLATION = "21000";
+
     /** The requested feature is not supported. */
     public static final String FEATURE_NOT_SUPPORTED = "0A000";
 

@@ -30,9 +30,28 @@ final class Planner {
     private final ExprCompiler.Params params;
     private final Map<String, Query> ctes = new HashMap<>();
 
+    private final ExprCompiler.@Nullable Outer outer;
+
     Planner(Catalog catalog, ExprCompiler.Params params) {
+        this(catalog, params, null);
+    }
+
+    private Planner(Catalog catalog, ExprCompiler.Params params, ExprCompiler.@Nullable Outer outer) {
         this.catalog = catalog;
         this.params = params;
+        this.outer = outer;
+    }
+
+    /** A compiler for expressions over a scope, which may hold subqueries and columns of the enclosing query. */
+    ExprCompiler compiler(Scope scope) {
+        return new ExprCompiler(scope, params).with(this::subquery, outer);
+    }
+
+    /** Plans a subquery of an expression: it sees the common table expressions and columns of this query. */
+    private Plan subquery(Query query, ExprCompiler.Outer enclosing) {
+        Planner planner = new Planner(catalog, params, enclosing);
+        planner.ctes.putAll(ctes);
+        return planner.query(query);
     }
 
     Plan query(Query query) {
@@ -60,7 +79,7 @@ final class Planner {
         if (expr == null) {
             return null;
         }
-        return ExprCompiler.coerce(new ExprCompiler(Scope.EMPTY, params).compile(expr), ExprCompiler.BIGINT)
+        return ExprCompiler.coerce(compiler(Scope.EMPTY).compile(expr), ExprCompiler.BIGINT)
                 .eval();
     }
 
@@ -81,7 +100,7 @@ final class Planner {
 
     private Plan values(Query.Values values) {
         int width = values.rows().get(0).size();
-        ExprCompiler compiler = new ExprCompiler(Scope.EMPTY, params);
+        ExprCompiler compiler = compiler(Scope.EMPTY);
         List<List<Typed>> rows = new ArrayList<>();
         DataType[] types = new DataType[width];
         Arrays.fill(types, ExprCompiler.UNKNOWN);
@@ -140,7 +159,7 @@ final class Planner {
             return plan;
         }
         Scope scope = plan.scope("");
-        ExprCompiler compiler = new ExprCompiler(scope, params);
+        ExprCompiler compiler = compiler(scope);
         List<Typed> keys = new ArrayList<>();
         for (Query.OrderItem item : orderBy) {
             Expr expr = item.expr();
@@ -181,7 +200,7 @@ final class Planner {
                 ? new Source(new Operators.Rows(List.<Eval[]>of(new Eval[0])), Scope.EMPTY)
                 : from(select.from(), select.where());
         Operator op = source.op();
-        ExprCompiler compiler = new ExprCompiler(source.scope(), params);
+        ExprCompiler compiler = compiler(source.scope());
         if (select.where() != null) {
             op = new Operators.Filter(op, compiler.condition(select.where(), "WHERE"));
         }
@@ -344,7 +363,7 @@ final class Planner {
             specs.add(spec);
         }
         Operator op = new Operators.Aggregate(input, keys, specs);
-        return new Grouping(op, new ExprCompiler(Scope.EMPTY, slots, true, params));
+        return new Grouping(op, compiler.grouped(slots));
     }
 
     // ---------------------------------------------------------------- FROM
@@ -369,7 +388,7 @@ final class Planner {
         Source left = from(join.left());
         Source right = from(join.right());
         Scope scope = left.scope().plus(right.scope());
-        Eval condition = join.on() == null ? null : new ExprCompiler(scope, params).condition(join.on(), "JOIN/ON");
+        Eval condition = join.on() == null ? null : compiler(scope).condition(join.on(), "JOIN/ON");
         JoinKeys keys = JoinKeys.of(join.on(), left.scope(), right.scope(), params);
         Operator op = new Operators.Join(left.op(), right.op(), join.kind(), condition, keys.left(), keys.right())
                 .widths(left.scope().size(), right.scope().size());

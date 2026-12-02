@@ -1,0 +1,220 @@
+# Subqueries in expressions: scalar, IN, EXISTS; uncorrelated and correlated.
+
+statement ok
+CREATE TABLE dept (id INT PRIMARY KEY, name TEXT)
+
+statement ok
+CREATE TABLE emp (id INT PRIMARY KEY, name TEXT, dept_id INT, pay INT)
+
+statement ok
+INSERT INTO dept VALUES (1, 'eng'), (2, 'ops'), (3, 'empty')
+
+statement ok
+INSERT INTO emp VALUES (1, 'ann', 1, 50), (2, 'bob', 1, 40), (3, 'cy', 2, 30), (4, 'di', NULL, 20)
+
+# Scalar subqueries.
+
+query
+SELECT (SELECT max(pay) FROM emp), (SELECT 1) + 1
+----
+50|2
+
+query
+SELECT name FROM emp WHERE pay = (SELECT max(pay) FROM emp)
+----
+ann
+
+query
+SELECT name FROM emp WHERE pay > (SELECT avg(pay) FROM emp) ORDER BY id
+----
+ann
+bob
+
+query
+SELECT (SELECT name FROM emp WHERE id = 99) IS NULL
+----
+true
+
+statement error 21000
+SELECT (SELECT id FROM emp)
+
+statement error 42601
+SELECT (SELECT id, name FROM emp WHERE id = 1)
+
+statement error 42601
+SELECT 1 WHERE 1 IN (SELECT id, name FROM emp)
+
+# EXISTS.
+
+query
+SELECT EXISTS (SELECT 1 FROM emp WHERE pay > 45), EXISTS (SELECT 1 FROM emp WHERE pay > 99)
+----
+true|false
+
+query
+SELECT count(*) FROM emp WHERE NOT EXISTS (SELECT 1 FROM dept WHERE id = 9)
+----
+4
+
+# IN with three-valued logic.
+
+query
+SELECT name FROM dept WHERE id IN (SELECT dept_id FROM emp) ORDER BY id
+----
+eng
+ops
+
+query
+SELECT name FROM dept WHERE id NOT IN (SELECT dept_id FROM emp)
+----
+
+query
+SELECT name FROM dept WHERE id NOT IN (SELECT dept_id FROM emp WHERE dept_id IS NOT NULL)
+----
+empty
+
+query
+SELECT 3 IN (SELECT dept_id FROM emp), 1 IN (SELECT dept_id FROM emp), NULL IN (SELECT id FROM dept)
+----
+NULL|true|NULL
+
+query
+SELECT NULL IN (SELECT id FROM dept WHERE id > 9), 1 NOT IN (SELECT id FROM dept WHERE id > 9)
+----
+false|true
+
+query
+SELECT name FROM emp WHERE dept_id IN (SELECT id + 0.0 FROM dept WHERE name = 'eng') ORDER BY id
+----
+ann
+bob
+
+statement error 42883
+SELECT 1 WHERE true IN (SELECT id FROM dept)
+
+# Correlated subqueries.
+
+query
+SELECT d.name, (SELECT count(*) FROM emp e WHERE e.dept_id = d.id) FROM dept d ORDER BY d.id
+----
+eng|2
+ops|1
+empty|0
+
+query
+SELECT name FROM dept d WHERE EXISTS (SELECT 1 FROM emp WHERE dept_id = d.id) ORDER BY id
+----
+eng
+ops
+
+query
+SELECT name FROM dept d WHERE NOT EXISTS (SELECT 1 FROM emp WHERE dept_id = d.id)
+----
+empty
+
+query
+SELECT e.name FROM emp e WHERE e.pay = (SELECT max(pay) FROM emp x WHERE x.dept_id = e.dept_id) ORDER BY e.id
+----
+ann
+cy
+
+query
+SELECT e.name FROM emp e WHERE e.pay IN (SELECT pay FROM emp x WHERE x.dept_id = e.dept_id AND x.id <> e.id)
+----
+
+# An unqualified name means the nearest query that has it.
+
+query
+SELECT d.id, (SELECT max(id) FROM emp WHERE dept_id = d.id) FROM dept d ORDER BY id
+----
+1|2
+2|3
+3|NULL
+
+# Two levels down, and through a derived table.
+
+query
+SELECT d.name FROM dept d WHERE EXISTS (SELECT 1 FROM emp e WHERE e.dept_id = d.id AND e.pay = (SELECT max(pay) FROM emp x WHERE x.dept_id = d.id AND x.pay < 45)) ORDER BY d.id
+----
+eng
+ops
+
+query
+SELECT d.name, (SELECT sum(p) FROM (SELECT pay AS p FROM emp WHERE dept_id = d.id) s) FROM dept d ORDER BY d.id
+----
+eng|90
+ops|30
+empty|NULL
+
+# With grouping: the subquery sees grouping keys, not other columns.
+
+query
+SELECT dept_id, (SELECT name FROM dept WHERE id = emp.dept_id) FROM emp GROUP BY dept_id ORDER BY dept_id NULLS LAST
+----
+1|eng
+2|ops
+NULL|NULL
+
+statement error 42803
+SELECT dept_id, (SELECT name FROM dept WHERE id = emp.pay) FROM emp GROUP BY dept_id
+
+query
+SELECT dept_id, count(*) FROM emp GROUP BY dept_id HAVING count(*) > (SELECT count(*) FROM dept) - 2
+----
+1|2
+
+# Common table expressions are visible inside subqueries.
+
+query
+WITH rich AS (SELECT dept_id FROM emp WHERE pay >= 40) SELECT name FROM dept WHERE id IN (SELECT dept_id FROM rich)
+----
+eng
+
+# In joins, ORDER BY, LIMIT and data changes.
+
+query
+SELECT e.name FROM emp e JOIN dept d ON d.id = e.dept_id AND d.id = (SELECT min(id) FROM dept) ORDER BY e.id
+----
+ann
+bob
+
+query
+SELECT name FROM dept d ORDER BY (SELECT count(*) FROM emp WHERE dept_id = d.id) DESC, id LIMIT (SELECT 2)
+----
+eng
+ops
+
+statement count 2
+UPDATE emp SET pay = pay + (SELECT count(*) FROM dept) WHERE dept_id IN (SELECT id FROM dept WHERE name = 'eng')
+
+statement count 1
+UPDATE emp SET pay = (SELECT max(pay) FROM emp x WHERE x.id < emp.id) WHERE id = 4
+
+query
+SELECT id, pay FROM emp ORDER BY id
+----
+1|53
+2|43
+3|30
+4|53
+
+statement count 1
+DELETE FROM dept WHERE NOT EXISTS (SELECT 1 FROM emp WHERE dept_id = dept.id)
+
+statement count 1
+INSERT INTO dept VALUES ((SELECT max(id) + 1 FROM dept), 'new')
+
+query
+SELECT id, name FROM dept ORDER BY id
+----
+1|eng
+2|ops
+3|new
+
+# Not where a constant is required.
+
+statement error 0A000
+CREATE TABLE bad (a INT CHECK (a > (SELECT 1)))
+
+statement error 42703
+SELECT (SELECT nope FROM dept WHERE id = 1) FROM emp

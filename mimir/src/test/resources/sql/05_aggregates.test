@@ -78,3 +78,10 @@ SELECT * FROM sale WHERE sum(qty) > 1
 
 statement error 42883
 SELECT sum(region) FROM sale
+
+# A grouping key may be written with or without its qualifier.
+
+query
+SELECT s.region, count(*) FROM sale s GROUP BY region HAVING s.region = 'north'
+----
+north|2

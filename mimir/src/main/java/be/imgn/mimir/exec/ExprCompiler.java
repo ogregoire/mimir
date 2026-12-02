@@ -6,6 +6,7 @@ import be.imgn.mimir.SqlState;
 import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.BinaryOp;
 import be.imgn.mimir.sql.ast.Expr;
+import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.type.Casts;
 import be.imgn.mimir.type.Values;
 import java.math.BigDecimal;
@@ -14,6 +15,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
 import java.util.function.IntPredicate;
@@ -48,7 +50,10 @@ final class ExprCompiler {
             Map.entry(Expr.Like.class, (c, e) -> c.like((Expr.Like) e)),
             Map.entry(Expr.Case.class, (c, e) -> c.caseExpr((Expr.Case) e)),
             Map.entry(Expr.Cast.class, (c, e) -> coerce(c.compile(((Expr.Cast) e).operand()), ((Expr.Cast) e).type())),
-            Map.entry(Expr.Call.class, (c, e) -> c.call((Expr.Call) e)));
+            Map.entry(Expr.Call.class, (c, e) -> c.call((Expr.Call) e)),
+            Map.entry(Expr.Subquery.class, (c, e) -> c.subquery((Expr.Subquery) e)),
+            Map.entry(Expr.Exists.class, (c, e) -> c.exists((Expr.Exists) e)),
+            Map.entry(Expr.InQuery.class, (c, e) -> c.inQuery((Expr.InQuery) e)));
     private static final Map<TypeKind, Integer> NUMERIC_RANK = new EnumMap<>(TypeKind.class);
     private static final Map<TypeKind, Integer> TEMPORAL_RANK = new EnumMap<>(TypeKind.class);
     private static final Map<TypeKind, UnaryOperator<Object>> NEGATIONS = new EnumMap<>(TypeKind.class);
@@ -58,6 +63,8 @@ final class ExprCompiler {
     private final Map<Expr, Slot> slots;
     private final boolean grouped;
     private final Params params;
+    private final @Nullable SubqueryPlanner planner;
+    private final @Nullable Outer outer;
 
     static {
         List<TypeKind> numeric = List.of(
@@ -83,14 +90,45 @@ final class ExprCompiler {
      * @param params collects the parameters the statement uses
      */
     ExprCompiler(Scope scope, Map<Expr, Slot> slots, boolean grouped, Params params) {
-        this.scope = scope;
-        this.slots = slots;
-        this.grouped = grouped;
-        this.params = params;
+        this(scope, slots, grouped, params, null, null);
     }
 
     ExprCompiler(Scope scope, Params params) {
         this(scope, Map.of(), false, params);
+    }
+
+    private ExprCompiler(
+            Scope scope,
+            Map<Expr, Slot> slots,
+            boolean grouped,
+            Params params,
+            @Nullable SubqueryPlanner planner,
+            @Nullable Outer outer) {
+        this.scope = scope;
+        this.slots = slots;
+        this.grouped = grouped;
+        this.params = params;
+        this.planner = planner;
+        this.outer = outer;
+    }
+
+    /**
+     * Returns a compiler like this one that also accepts subqueries.
+     *
+     * @param subqueries plans the subqueries
+     * @param enclosing where columns this compiler's scope lacks are looked up, or null at the top level
+     */
+    ExprCompiler with(SubqueryPlanner subqueries, @Nullable Outer enclosing) {
+        return new ExprCompiler(scope, slots, grouped, params, subqueries, enclosing);
+    }
+
+    /**
+     * Returns a compiler for the rows of an aggregation of this compiler's rows.
+     *
+     * @param computed the grouping keys and aggregates, with their positions in the aggregated row
+     */
+    ExprCompiler grouped(Map<Expr, Slot> computed) {
+        return new ExprCompiler(scope, computed, true, params, planner, outer);
     }
 
     Typed compile(Expr expr) {
@@ -99,11 +137,7 @@ final class ExprCompiler {
             int index = slot.index();
             return new Typed((row, values) -> row[index], slot.type(), false);
         }
-        BiFunction<ExprCompiler, Expr, Typed> handler = HANDLERS.get(expr.getClass());
-        if (handler == null) {
-            throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "subqueries in expressions are not supported yet");
-        }
-        return handler.apply(this, expr);
+        return Objects.requireNonNull(HANDLERS.get(expr.getClass())).apply(this, expr);
     }
 
     /** Compiles a condition, which must be boolean. */
@@ -181,6 +215,15 @@ final class ExprCompiler {
     }
 
     private Typed column(Expr.Column column) {
+        Outer enclosing = outer;
+        if (enclosing != null && scope.matches(column.qualifier(), column.name()) == 0) {
+            return enclosing.column(column);
+        }
+        Slot slot = grouped ? groupingKey(column) : null;
+        if (slot != null) {
+            int index = slot.index();
+            return new Typed((row, values) -> row[index], slot.type(), false);
+        }
         if (grouped) {
             throw new MimirException(
                     SqlState.GROUPING_ERROR,
@@ -189,6 +232,22 @@ final class ExprCompiler {
         }
         int index = scope.resolve(column.qualifier(), column.name());
         return new Typed((row, values) -> row[index], scope.entries().get(index).type(), false);
+    }
+
+    /** Finds the grouping key that names the same column in other words, such as with a qualifier. */
+    private @Nullable Slot groupingKey(Expr.Column column) {
+        if (scope.matches(column.qualifier(), column.name()) != 1) {
+            return null;
+        }
+        int position = scope.resolve(column.qualifier(), column.name());
+        for (Map.Entry<Expr, Slot> entry : slots.entrySet()) {
+            if (entry.getKey() instanceof Expr.Column(String qualifier, String name)
+                    && scope.matches(qualifier, name) == 1
+                    && scope.resolve(qualifier, name) == position) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private Typed param(Expr.Param param) {
@@ -406,6 +465,61 @@ final class ExprCompiler {
             args.add(compile(arg));
         }
         return Functions.compile(name, args);
+    }
+
+    private Typed subquery(Expr.Subquery subquery) {
+        Subqueries.OuterRow row = new Subqueries.OuterRow();
+        return Subqueries.scalar(plan(subquery.query(), row), row);
+    }
+
+    private Typed exists(Expr.Exists exists) {
+        Subqueries.OuterRow row = new Subqueries.OuterRow();
+        return Subqueries.exists(plan(exists.query(), row), row);
+    }
+
+    private Typed inQuery(Expr.InQuery in) {
+        Subqueries.OuterRow row = new Subqueries.OuterRow();
+        Typed operand = compile(in.operand());
+        return Subqueries.in(operand, plan(in.query(), row), row, in.negated());
+    }
+
+    private Plan plan(Query query, Subqueries.OuterRow row) {
+        if (planner == null) {
+            throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "subqueries are not allowed in this context");
+        }
+        return planner.plan(query, new Outer(this, row));
+    }
+
+    /** Plans the subqueries found in expressions. */
+    @FunctionalInterface
+    interface SubqueryPlanner {
+
+        /**
+         * Plans a subquery.
+         *
+         * @param query the subquery
+         * @param outer the enclosing query, for the columns the subquery takes from it
+         * @return its plan
+         */
+        Plan plan(Query query, Outer outer);
+    }
+
+    /**
+     * The query enclosing a subquery.
+     *
+     * @param compiler compiles expressions over the enclosing query's rows
+     * @param row holds the enclosing row while the subquery runs
+     */
+    record Outer(ExprCompiler compiler, Subqueries.OuterRow row) {
+
+        /** Compiles a column of the enclosing query for use inside the subquery, which becomes correlated. */
+        Typed column(Expr.Column column) {
+            Typed typed = compiler.compile(column);
+            Eval eval = typed.eval();
+            Subqueries.OuterRow holder = row;
+            holder.use();
+            return new Typed((inner, values) -> eval.eval(holder.row(), values), typed.type(), false);
+        }
     }
 
     /** A subexpression whose value the input row already holds. */

@@ -151,7 +151,7 @@ final class Modifier {
     Outcome update(Statement.Update update, Object[] values) {
         Table table = catalog.requireTable(update.table());
         String qualifier = update.alias() != null ? update.alias() : table.name();
-        ExprCompiler compiler = new ExprCompiler(Scope.of(table, qualifier), params);
+        ExprCompiler compiler = new Planner(catalog, params).compiler(Scope.of(table, qualifier));
         int[] targets = new int[update.assignments().size()];
         Eval[] sources = new Eval[targets.length];
         for (int i = 0; i < targets.length; i++) {
@@ -185,7 +185,7 @@ final class Modifier {
     Outcome delete(Statement.Delete delete, Object[] values) {
         Table table = catalog.requireTable(delete.table());
         String qualifier = delete.alias() != null ? delete.alias() : table.name();
-        ExprCompiler compiler = new ExprCompiler(Scope.of(table, qualifier), params);
+        ExprCompiler compiler = new Planner(catalog, params).compiler(Scope.of(table, qualifier));
         Eval condition = delete.where() == null ? null : compiler.condition(delete.where(), "WHERE");
         Returning returning = new Returning(table, qualifier, delete.returning(), params);
         Executor.requireParameters(params.count(), values);

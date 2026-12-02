@@ -19,6 +19,8 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `LIMIT`/`OFFSET`, `UNION [ALL]`, `INTERSECT`, `EXCEPT`, `VALUES`, derived tables, non-recursive `WITH`.
 - **Expressions**: arithmetic, `||`, comparisons, `AND/OR/NOT` with three-valued logic, `IS [NOT] NULL`,
   `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE/ILIKE` (escape `\`), `CASE`, `CAST`/`::`, parameters.
+- **Subqueries**: scalar, `[NOT] IN (query)`, `[NOT] EXISTS`, uncorrelated or correlated at any depth,
+  wherever a query or an `UPDATE`/`DELETE` takes an expression; not in `CHECK`, `DEFAULT` or `RETURNING`.
 - **Functions**: `coalesce`, `nullif`, `greatest`, `least`, `lower`, `upper`, `length`/`char_length`,
   `trim`/`ltrim`/`rtrim`, `substr`/`substring`, `replace`, `abs`, `round`, `floor`, `ceil`/`ceiling`,
   `sqrt`, `now`.
@@ -27,7 +29,7 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 
 ## Parsed only (raise `0A000` when executed)
 
-Subqueries in expressions, `ON CONFLICT DO UPDATE`, foreign keys, CTE column lists,
+`ON CONFLICT DO UPDATE`, foreign keys, CTE column lists,
 `INTERSECT ALL`/`EXCEPT ALL`, transaction control. The full grammar the parser accepts:
 
 - Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,

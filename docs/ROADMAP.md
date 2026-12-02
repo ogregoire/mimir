@@ -30,21 +30,25 @@ sort, limit, nested-loop and hash join of every kind, hash aggregate, distinct/i
 append); index scans for equality prefixes and ranges (`IndexChooser`); hash keys from the
 equalities of a join condition (`JoinKeys`); one-pass planner; `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE`
 with defaults, identity, `NOT NULL`, `CHECK`, unique indexes, `RETURNING`, `ON CONFLICT DO NOTHING`;
-`CREATE/DROP TABLE/INDEX`;
+scalar, `IN` and `EXISTS` subqueries, correlated or not (`Subqueries`); `CREATE/DROP TABLE/INDEX`;
 `EXPLAIN` for queries; SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
 `SqlScriptTest`).
 
 Left in this milestone, in order:
 
-1. **Subqueries in expressions**: scalar, `IN (query)`, `EXISTS` (uncorrelated first).
-2. `ON CONFLICT DO UPDATE`; CTE column lists; `INTERSECT/EXCEPT ALL`.
-3. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
-4. Scalar `Kernels` (see ADR 0005) once operators work on batches.
+1. `ON CONFLICT DO UPDATE`; CTE column lists; `INTERSECT/EXCEPT ALL`.
+2. Streaming `Result` instead of materialising every row; prepared statements and the plan cache.
+   A plan is single-use today: an uncorrelated subquery keeps its result for the life of its
+   compiled expression, so a cached plan must reset those before each execution.
+3. Scalar `Kernels` (see ADR 0005) once operators work on batches.
 
 ## Known gaps left behind on purpose
 
 - Executor: rows are `Object[]` and results are fully materialised (ADR 0006); sorts, joins and
   aggregates are in-memory only.
+- Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
+  correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not
+  shown by `EXPLAIN`. No `ANY`/`ALL`/`SOME`, no row-valued `IN`.
 - Transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` parse but raise `0A000` until milestone 5;
   a failing multi-row statement leaves its earlier rows in place.
 - Foreign keys are rejected (`0A000`). Identity counters are recomputed as `max(column)` after a
