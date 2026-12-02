@@ -38,7 +38,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 5. [x] Value conversions between engine and JDBC types.
 6. [x] Statements and result sets.
 7. [x] Prepared statements: parameters, batches, generated keys.
-8. [ ] Database metadata.
+8. [x] Database metadata.
 9. [ ] Docs: `docs/JDBC.md`, ADR 0012.
 
 Decided: with autocommit off, a `CREATE`/`DROP`/`VACUUM` commits the open transaction and runs

@@ -8,8 +8,8 @@ import java.sql.SQLException;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Database metadata that claims nothing: every capability is absent, every limit unknown, every listing refused.
- * {@link MimirDatabaseMetaData} overrides what the database really offers.
+ * The fixed answers of the database metadata: what the SQL dialect supports and how names are treated. Limits are
+ * reported as unknown and listings are refused here; {@link MimirDatabaseMetaData} adds what depends on the database.
  */
 abstract class MetaDataDefaults implements DatabaseMetaData {
 
@@ -20,7 +20,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean allTablesAreSelectable() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -40,7 +40,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean nullsAreSortedHigh() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -60,7 +60,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public String getDatabaseProductName() throws SQLException {
-        return "";
+        return "Mimir";
     }
 
     @Override
@@ -70,7 +70,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public String getDriverName() throws SQLException {
-        return "";
+        return "Mimir JDBC";
     }
 
     @Override
@@ -110,7 +110,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean storesLowerCaseIdentifiers() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -120,7 +120,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsMixedCaseQuotedIdentifiers() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -135,12 +135,12 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean storesMixedCaseQuotedIdentifiers() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public String getIdentifierQuoteString() throws SQLException {
-        return "";
+        return "\"";
     }
 
     @Override
@@ -150,27 +150,27 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public String getNumericFunctions() throws SQLException {
-        return "";
+        return "abs,ceil,ceiling,floor,round,sqrt";
     }
 
     @Override
     public String getStringFunctions() throws SQLException {
-        return "";
+        return "char_length,length,lower,ltrim,replace,rtrim,substr,substring,trim,upper";
     }
 
     @Override
     public String getSystemFunctions() throws SQLException {
-        return "";
+        return "coalesce,nullif";
     }
 
     @Override
     public String getTimeDateFunctions() throws SQLException {
-        return "";
+        return "now";
     }
 
     @Override
     public String getSearchStringEscape() throws SQLException {
-        return "";
+        return "\\";
     }
 
     @Override
@@ -190,12 +190,12 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsColumnAliasing() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean nullPlusNonNullIsNull() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -210,7 +210,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsTableCorrelationNames() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -220,27 +220,27 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsExpressionsInOrderBy() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsOrderByUnrelated() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsGroupBy() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsGroupByUnrelated() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsGroupByBeyondSelect() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -255,17 +255,17 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsMultipleTransactions() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsNonNullableColumns() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsMinimumSQLGrammar() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -300,32 +300,32 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsOuterJoins() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsFullOuterJoins() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsLimitedOuterJoins() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public String getSchemaTerm() throws SQLException {
-        return "";
+        return "schema";
     }
 
     @Override
     public String getProcedureTerm() throws SQLException {
-        return "";
+        return "procedure";
     }
 
     @Override
     public String getCatalogTerm() throws SQLException {
-        return "";
+        return "catalog";
     }
 
     @Override
@@ -335,12 +335,12 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public String getCatalogSeparator() throws SQLException {
-        return "";
+        return ".";
     }
 
     @Override
     public boolean supportsSchemasInDataManipulation() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -350,7 +350,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsSchemasInTableDefinitions() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -410,17 +410,17 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsSubqueriesInComparisons() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsSubqueriesInExists() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsSubqueriesInIns() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -430,22 +430,22 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsCorrelatedSubqueries() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsUnion() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsUnionAll() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsOpenCursorsAcrossCommit() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -455,12 +455,12 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsOpenStatementsAcrossCommit() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsOpenStatementsAcrossRollback() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -575,7 +575,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsTransactions() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -590,12 +590,12 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsDataManipulationTransactionsOnly() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
     public boolean dataDefinitionCausesTransactionCommit() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -753,7 +753,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsBatchUpdates() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -768,7 +768,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsSavepoints() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
@@ -783,7 +783,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsGetGeneratedKeys() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
