@@ -18,6 +18,7 @@ import be.imgn.mimir.tx.TxManager;
 import be.imgn.mimir.type.RowCodec;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -216,6 +217,15 @@ public final class Catalog {
         heap.delete(table.catalogTid());
         tables.remove(table.name());
         generation.incrementAndGet();
+    }
+
+    /**
+     * Returns every table.
+     *
+     * @return the tables, in no particular order
+     */
+    public Collection<Table> tables() {
+        return List.copyOf(tables.values());
     }
 
     /**

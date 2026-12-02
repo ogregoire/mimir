@@ -236,6 +236,35 @@ class MimirTest {
     }
 
     @Test
+    void updatesReuseTheSpaceOfVacuumedVersions() throws Exception {
+        long small = sizeAfterUpdates(dir.resolve("small"), 3_000);
+        long large = sizeAfterUpdates(dir.resolve("large"), 60_000);
+        assertThat(large)
+                .as("%d bytes after 3000 updates, %d after 60000", small, large)
+                .isLessThan(small * 3);
+    }
+
+    private static long sizeAfterUpdates(Path directory, int updates) throws Exception {
+        try (Database database = Mimir.open(directory);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY, n INT, pad TEXT)")
+                    .close();
+            for (int i = 0; i < 10; i++) {
+                session.execute("INSERT INTO t VALUES (?, 0, ?)", i, "x".repeat(100))
+                        .close();
+            }
+            try (PreparedQuery update = session.prepare("UPDATE t SET n = n + 1 WHERE id = ?")) {
+                for (int i = 0; i < updates; i++) {
+                    assertThat(count(update.execute(i % 10))).isEqualTo(1);
+                }
+            }
+            assertThat(text(session.execute("SELECT sum(n), count(*) FROM t WHERE n > 0")))
+                    .isEqualTo(updates + "\n");
+        }
+        return Files.size(directory.resolve("data.mimir"));
+    }
+
+    @Test
     void closedSessionsAndDatabasesRefuseWork() {
         Database database = Mimir.open(dir);
         Session session = database.connect();

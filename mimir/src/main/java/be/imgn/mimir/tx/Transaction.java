@@ -204,6 +204,15 @@ public final class Transaction {
     }
 
     /**
+     * Returns the transaction id below which deleted row versions are seen by nobody any more.
+     *
+     * @return the vacuum horizon
+     */
+    public long horizon() {
+        return manager.horizon();
+    }
+
+    /**
      * Returns what to throw when the transaction meets a row that another transaction changed and committed after the
      * snapshot in use was taken.
      *

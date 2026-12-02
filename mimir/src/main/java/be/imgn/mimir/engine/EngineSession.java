@@ -210,6 +210,9 @@ final class EngineSession implements Session {
         try {
             if (commit && !failed) {
                 transaction.commit();
+                if (stamp != 0) {
+                    engine.vacuumDue();
+                }
             } else {
                 revokeResults();
                 transaction.rollback();
@@ -235,6 +238,9 @@ final class EngineSession implements Session {
             throw new MimirException(
                     SqlState.FEATURE_NOT_SUPPORTED,
                     "tables and indexes cannot be created or dropped inside a transaction block");
+        }
+        if (prepared.statement() instanceof Statement.Vacuum) {
+            throw new MimirException(SqlState.ACTIVE_SQL_TRANSACTION, "VACUUM cannot run inside a transaction block");
         }
         if (stamp == 0) {
             stamp = engine.lockShared();

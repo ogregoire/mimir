@@ -10,6 +10,7 @@ import be.imgn.mimir.catalog.Table;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.sql.ast.Statement;
+import be.imgn.mimir.tx.TxManager;
 import be.imgn.mimir.type.KeyCodec;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +31,7 @@ public final class Executor {
             Map.entry(Statement.DropTable.class, (x, s, sql, p) -> x.dropTable((Statement.DropTable) s)),
             Map.entry(Statement.CreateIndex.class, (x, s, sql, c) -> x.createIndex((Statement.CreateIndex) s, c)),
             Map.entry(Statement.DropIndex.class, (x, s, sql, p) -> x.dropIndex((Statement.DropIndex) s)),
+            Map.entry(Statement.Vacuum.class, (x, s, sql, c) -> x.vacuum((Statement.Vacuum) s)),
             Map.entry(Statement.Explain.class, (x, s, sql, p) -> x.explain((Statement.Explain) s)));
     private static final Set<Class<? extends Statement>> DEFINITIONS = Set.of(
             Statement.CreateTable.class,
@@ -38,14 +40,37 @@ public final class Executor {
             Statement.DropIndex.class);
 
     private final Catalog catalog;
+    private final TxManager transactions;
 
     /**
      * Creates an executor.
      *
      * @param catalog the catalog of the database to run statements against
+     * @param transactions the transactions of the database
      */
-    public Executor(Catalog catalog) {
+    public Executor(Catalog catalog, TxManager transactions) {
         this.catalog = catalog;
+        this.transactions = transactions;
+    }
+
+    /** Vacuums the tables in which enough row versions were deleted since they were last vacuumed. */
+    public void vacuumDue() {
+        for (Table table : catalog.tables()) {
+            if (table.vacuumDue()) {
+                Vacuum.run(table, transactions);
+            }
+        }
+    }
+
+    private Outcome vacuum(Statement.Vacuum vacuum) {
+        if (vacuum.table() != null) {
+            Vacuum.run(catalog.requireTable(vacuum.table()), transactions);
+        } else {
+            for (Table table : catalog.tables()) {
+                Vacuum.run(table, transactions);
+            }
+        }
+        return Outcome.count(0);
     }
 
     /**

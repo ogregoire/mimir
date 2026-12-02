@@ -33,6 +33,7 @@ final class StatementParser {
         STATEMENTS.put(Keyword.UPDATE, StatementParser::update);
         STATEMENTS.put(Keyword.DELETE, StatementParser::delete);
         STATEMENTS.put(Keyword.TRUNCATE, StatementParser::truncate);
+        STATEMENTS.put(Keyword.VACUUM, StatementParser::vacuum);
         STATEMENTS.put(Keyword.CREATE, StatementParser::create);
         STATEMENTS.put(Keyword.DROP, StatementParser::drop);
         STATEMENTS.put(Keyword.BEGIN, StatementParser::begin);
@@ -195,6 +196,12 @@ final class StatementParser {
         tokens.accept(Keyword.TABLE);
         int position = tokens.position();
         return new Statement.Truncate(queries.qualifiedName(), position);
+    }
+
+    private Statement vacuum() {
+        tokens.advance();
+        boolean all = tokens.at(TokenKind.EOF) || tokens.at(TokenKind.SEMICOLON);
+        return new Statement.Vacuum(all ? null : queries.qualifiedName());
     }
 
     // ---------------------------------------------------------------- definitions

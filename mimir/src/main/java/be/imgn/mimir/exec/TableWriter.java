@@ -95,7 +95,11 @@ final class TableWriter {
 
     /** Deletes a row the statement sees; returns false if the statement had already deleted it. */
     static boolean delete(Table table, long tid, ExecContext context) {
-        return Versions.delete(table.heap(), tid, context.snapshot());
+        boolean deleted = Versions.delete(table.heap(), tid, context.snapshot());
+        if (deleted) {
+            table.addGarbage();
+        }
+        return deleted;
     }
 
     /**
@@ -104,7 +108,7 @@ final class TableWriter {
      * @return the identifier of the new version, or -1 if the statement had already replaced or deleted the row
      */
     static long update(Table table, long tid, Object[] newRow, ExecContext context) {
-        if (!Versions.delete(table.heap(), tid, context.snapshot())) {
+        if (!delete(table, tid, context)) {
             return -1;
         }
         return insert(table, newRow, context);

@@ -21,6 +21,7 @@ public sealed interface Statement
                 Statement.Savepoint,
                 Statement.Release,
                 Statement.SetTransaction,
+                Statement.Vacuum,
                 Statement.Explain {
 
     /**
@@ -273,6 +274,13 @@ public sealed interface Statement
      * @param isolation the isolation level
      */
     record SetTransaction(Isolation isolation) implements Statement {}
+
+    /**
+     * {@code VACUUM [table]}.
+     *
+     * @param table the table to vacuum, or null for every table
+     */
+    record Vacuum(@Nullable QualifiedName table) implements Statement {}
 
     /**
      * {@code EXPLAIN statement}.

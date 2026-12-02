@@ -3,6 +3,9 @@ package be.imgn.mimir.storage;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import java.lang.foreign.MemorySegment;
+import java.util.Iterator;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * An unordered collection of tuples stored in a chain of heap pages.
@@ -15,6 +18,7 @@ public final class HeapFile {
     private final BufferPool pool;
     private final long head;
     private final Object extendLock = new Object();
+    private final Set<Long> reclaimed = ConcurrentHashMap.newKeySet();
     private volatile long tail;
 
     private HeapFile(BufferPool pool, long head, long tail) {
@@ -88,6 +92,14 @@ public final class HeapFile {
                     SqlState.PROGRAM_LIMIT_EXCEEDED,
                     "row of " + size + " bytes exceeds the maximum of " + Page.MAX_ITEM_SIZE);
         }
+        Iterator<Long> pages = reclaimed.iterator();
+        while (pages.hasNext()) {
+            long tid = tryInsert(pages.next(), tuple, (int) size);
+            if (tid >= 0) {
+                return tid;
+            }
+            pages.remove();
+        }
         while (true) {
             long target = tail;
             long tid = tryInsert(target, tuple, (int) size);
@@ -156,6 +168,16 @@ public final class HeapFile {
             frame.unlockExclusive();
             frame.unpin();
         }
+    }
+
+    /**
+     * Notes that tuples of a page were removed, so that later inserts try the page before extending the file. The note
+     * is kept in memory only and dropped when the page turns out to be full.
+     *
+     * @param pageId a page of this file
+     */
+    public void reclaimed(long pageId) {
+        reclaimed.add(pageId);
     }
 
     /**

@@ -16,13 +16,13 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | `.engine` | Embedded implementation of the API (exists): `Engine`, `EngineSession` (with the per-session plan cache, ADR 0007), `StreamingResult` (queries, ADR 0009), `MaterializedResult` (everything else). |
 | `.sql.ast` | AST: sealed interfaces of records (exists). |
 | `.sql.parse` | Hand-written lexer and recursive-descent/Pratt parser, table-driven (exists). Entry point `SqlParser`. |
-| `.exec` | Exists: `ExprCompiler` (typed closures), `Planner` (binding + planning in one pass), `Operators`, `Aggregates`, `Functions`, `Modifier` (DML), `TableWriter` (rows + index maintenance), `Executor` (statement dispatch), `Prepared` (a statement with its cached plan), `Subqueries`, `JoinKeys`, `IndexChooser`, `ConflictHandler`. |
+| `.exec` | Exists: `ExprCompiler` (typed closures), `Planner` (binding + planning in one pass), `Operators`, `Aggregates`, `Functions`, `Modifier` (DML), `TableWriter` (rows + index maintenance), `Executor` (statement dispatch), `Prepared` (a statement with its cached plan), `Vacuum`, `Subqueries`, `JoinKeys`, `IndexChooser`, `ConflictHandler`. |
 | `.sql.bind`, `.plan` | Planned split of `Planner` into binder and rule-based optimiser. |
 | `.exec.kernel` | `Kernels` batch primitives: `ScalarKernels` and `VectorKernels`. |
 | `.type` | Exists: `Values` (runtime representation), `Casts`, `RowCodec` (stored rows), `KeyCodec` (byte-comparable index keys). |
 | `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
-| `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions). Vacuum is planned. |
-| `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file, B+tree (exist); free-space map (planned). |
+| `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions). |
+| `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file with an in-memory list of pages to refill, B+tree (exist). |
 | `.wal` | `Wal` SPI, redo log, group commit, checkpoints, recovery. |
 
 Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, `type`, `storage`; `tx` and `wal` will sit between `exec` and `storage`.
@@ -83,8 +83,8 @@ Largest item: 8148 bytes. Larger rows are rejected (`54000`) until out-of-line s
 
 A chain of heap pages linked by `link`. The head page identifies the file and its `aux` holds
 the tail, where inserts go. A tuple id (`storage.Tid`) is `pageId << 16 | slot`; slots are stable.
-Freed slots are reused by later inserts into the same page; pages before the tail are not yet
-revisited for free space (needs a free-space map, planned with vacuum).
+Freed slots are reused by later inserts into the same page. Vacuum notes
+the pages it freed space in (in memory only), and inserts try those before the tail.
 
 ### B+tree (`storage.BTree`, `storage.Node`) — implemented
 
@@ -153,6 +153,11 @@ id, and the value is the tuple id, so equal keys can coexist; uniqueness is chec
 - A transaction block (`EngineSession`) runs each statement inside an undo mark, so a failing or
   restarted statement is undone alone. From its first write to its end the block keeps the schema
   lock shared. Closing a session or the database rolls open blocks back.
+- `Vacuum` reads the horizon (`TxManager.horizon`: below it every transaction had ended for every
+  snapshot in use), then removes each version whose `xmax` is below it: index entries first, then
+  the tuple. One vacuum per table at a time; it runs under the shared schema lock, alongside
+  readers and writers. Because a freed slot may be refilled, an index scan checks that the row it
+  fetched has the key of the entry it followed.
 - Checking the unique keys of a new row and storing it happen under the table's key lock
   (`Table.keyLock`), released before waiting for a transaction whose end decides a key.
 

@@ -93,6 +93,7 @@ enum Keyword {
     UNIQUE(true),
     UPDATE(false),
     USING(true),
+    VACUUM(false),
     VALUES(false),
     WHEN(true),
     WHERE(true),

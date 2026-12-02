@@ -59,8 +59,8 @@ public final class Engine implements Database {
     private Engine(FilePageStore store, BufferPool pool, Catalog catalog) {
         this.store = store;
         this.pool = pool;
-        this.executor = new Executor(catalog);
         this.transactions = new TxManager(catalog.nextXid(), catalog::reserveXids);
+        this.executor = new Executor(catalog, transactions);
     }
 
     /**
@@ -134,6 +134,11 @@ public final class Engine implements Database {
         schema.unlock(stamp);
     }
 
+    /** Vacuums the tables that are due for it; the caller holds the schema lock. */
+    void vacuumDue() {
+        executor.vacuumDue();
+    }
+
     /** Parses a statement and readies it for one session. */
     Prepared prepare(String sql) {
         requireOpen();
@@ -160,7 +165,9 @@ public final class Engine implements Database {
         long stamp = prepared.definesSchema() ? lockSchema() : schema.readLock();
         try {
             requireOpen();
-            return run(prepared, values);
+            Outcome outcome = run(prepared, values);
+            executor.vacuumDue();
+            return outcome;
         } finally {
             schema.unlock(stamp);
         }

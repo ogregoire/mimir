@@ -36,7 +36,7 @@ commit each:
    `SET TRANSACTION`, isolation levels, failed state, rollback of open work on close; two-session
    SQL scripts.
 6. [x] Streaming results (ADR 0009, supersedes ADR 0008).
-7. [ ] Vacuum: dead-version removal, `VACUUM`, automatic trigger, reuse of freed heap space.
+7. [x] Vacuum: dead-version removal, `VACUUM`, automatic trigger, reuse of freed heap space.
 8. [ ] Docs: ADR 0010, `SQL.md`, `ARCHITECTURE.md`.
 
 Agreed deviations from PostgreSQL: DDL is not transactional (rejected inside a transaction block);
@@ -67,7 +67,9 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 - Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
   correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not
   shown by `EXPLAIN`. No `ANY`/`ALL`/`SOME`, no row-valued `IN`.
-- Transactions: old row versions and their index entries are never removed until vacuum exists.
+- Vacuum runs in the session that commits; there is no background worker. Pages with freed
+  space are remembered in memory only, so after a reopen they are reused once the next vacuum has
+  visited them.
 - Foreign keys are rejected (`0A000`). Identity counters are recomputed as `max(column)` after a
   reopen. DDL is not transactional and cannot run inside a transaction block; dropped tables and indexes do not free their pages.
 - Text ordering is by code point (PostgreSQL `C` collation); no other collations.
@@ -76,8 +78,9 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
   `NATURAL JOIN`, `IS [NOT] TRUE/FALSE/DISTINCT FROM`, row constructors, `E''` strings, dollar
   quoting, three-part names, window functions. Add each with its executor support.
 
-- Storage: page checksums reserved but not computed; no free-space map; B+tree nodes never merge;
-  dropped objects do not return their pages. To do with vacuum (milestone 5) or later.
+- Storage: page checksums reserved but not computed; B+tree nodes never merge and empty leaves
+  are not freed, so an index on an ever-increasing column grows although vacuum empties its old
+  leaves; dropped objects do not return their pages.
 - Storage: nothing is logged yet; a crash can corrupt a file until milestone 6.
 - `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 8.
 

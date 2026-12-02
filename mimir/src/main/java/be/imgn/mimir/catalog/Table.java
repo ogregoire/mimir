@@ -14,6 +14,9 @@ public final class Table {
     /** The value of {@link #identity()} before the counter has been initialised. */
     public static final long IDENTITY_UNKNOWN = -1L;
 
+    private static final long VACUUM_MINIMUM = 1000;
+    private static final long VACUUM_FRACTION = 5;
+
     private final String name;
     private final List<Column> columns;
     private final DataType[] types;
@@ -23,6 +26,9 @@ public final class Table {
     private final List<Index> indexes = new CopyOnWriteArrayList<>();
     private final AtomicLong identity = new AtomicLong(IDENTITY_UNKNOWN);
     private final ReentrantLock keyLock = new ReentrantLock();
+    private final ReentrantLock vacuumLock = new ReentrantLock();
+    private final AtomicLong garbage = new AtomicLong();
+    private volatile long versions;
 
     Table(String name, List<Column> columns, List<Expr> checks, HeapFile heap, long catalogTid) {
         this.name = name;
@@ -95,6 +101,40 @@ public final class Table {
      */
     public ReentrantLock keyLock() {
         return keyLock;
+    }
+
+    /**
+     * Returns the lock that keeps two vacuums of the table from running at once.
+     *
+     * @return the lock
+     */
+    public ReentrantLock vacuumLock() {
+        return vacuumLock;
+    }
+
+    /** Counts one more row version that was deleted or replaced and will be garbage once nobody sees it. */
+    public void addGarbage() {
+        garbage.incrementAndGet();
+    }
+
+    /**
+     * Tells whether enough versions were deleted since the last vacuum to make another one worthwhile: at least
+     * {@value #VACUUM_MINIMUM}, and a fifth of what the table held then.
+     *
+     * @return whether the table should be vacuumed
+     */
+    public boolean vacuumDue() {
+        return garbage.get() >= Math.max(VACUUM_MINIMUM, versions / VACUUM_FRACTION);
+    }
+
+    /**
+     * Records that the table was vacuumed.
+     *
+     * @param remaining the number of row versions it still holds
+     */
+    public void vacuumed(long remaining) {
+        versions = remaining;
+        garbage.set(0);
     }
 
     /**

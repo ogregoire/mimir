@@ -28,6 +28,9 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `sqrt`, `now`.
 - **Aggregates**: `count(*)`, `count`, `sum`, `avg`, `min`, `max`, each with `DISTINCT`.
 - `EXPLAIN query`.
+- `VACUUM [table]`: removes row versions nobody can see any more. It also runs by itself after a
+  commit once a table has collected 1000 deleted versions and a fifth of its size. Not allowed
+  inside a transaction block (`25001`).
 - **Transactions**: `BEGIN`/`START TRANSACTION [ISOLATION LEVEL ...]`, `COMMIT`/`END`, `ROLLBACK`,
   `SAVEPOINT`, `ROLLBACK TO [SAVEPOINT]`, `RELEASE [SAVEPOINT]`, `SET TRANSACTION ISOLATION LEVEL`.
   `READ COMMITTED` (default; `READ UNCOMMITTED` is the same) and `REPEATABLE READ` (snapshot
