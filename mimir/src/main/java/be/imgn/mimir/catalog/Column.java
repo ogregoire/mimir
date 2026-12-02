@@ -12,10 +12,12 @@ import org.jspecify.annotations.Nullable;
  * @param notNull whether nulls are rejected
  * @param identity whether a missing value is taken from the table's identity counter
  * @param defaultValue the expression giving a missing value, or null
+ * @param defaultText the default expression as it was written, or null
  */
 public record Column(
         String name,
         DataType type,
         boolean notNull,
         boolean identity,
-        @Nullable Expr defaultValue) {}
+        @Nullable Expr defaultValue,
+        @Nullable String defaultText) {}

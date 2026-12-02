@@ -1,0 +1,116 @@
+# The schema can be read through SQL.
+
+statement ok
+CREATE TABLE person (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(40) NOT NULL,
+    email TEXT UNIQUE,
+    balance NUMERIC(10, 2) DEFAULT 0.5 + 0.5,
+    born DATE,
+    note TEXT DEFAULT 'n/a'
+)
+
+statement ok
+CREATE TABLE edge (a INT, b INT, w DOUBLE PRECISION, PRIMARY KEY (b, a))
+
+statement ok
+CREATE INDEX person_born ON person (born DESC, name)
+
+statement ok
+CREATE TABLE loose (person_pkey INT)
+
+statement ok
+CREATE INDEX loose_pkey ON loose (person_pkey)
+
+query
+SELECT table_catalog, table_schema, table_name, table_type FROM information_schema.tables
+----
+mimir|public|edge|BASE TABLE
+mimir|public|loose|BASE TABLE
+mimir|public|person|BASE TABLE
+
+query
+SELECT column_name, ordinal_position, column_default, is_nullable, data_type, character_maximum_length, numeric_precision, numeric_scale, is_identity
+FROM information_schema.columns WHERE table_name = 'person' ORDER BY ordinal_position
+----
+id|1|NULL|NO|bigint|NULL|NULL|NULL|YES
+name|2|NULL|NO|varchar|40|NULL|NULL|NO
+email|3|NULL|YES|text|NULL|NULL|NULL|NO
+balance|4|0.5 + 0.5|YES|numeric|NULL|10|2|NO
+born|5|NULL|YES|date|NULL|NULL|NULL|NO
+note|6|'n/a'|YES|text|NULL|NULL|NULL|NO
+
+query
+SELECT c.table_name, count(*) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_name = c.table_name GROUP BY c.table_name ORDER BY 1
+----
+edge|3
+loose|1
+person|6
+
+query
+SELECT table_name, index_name, is_unique, is_primary, ordinal_position, column_name, is_descending FROM mimir_catalog.index_columns
+----
+edge|edge_pkey|true|true|1|b|false
+edge|edge_pkey|true|true|2|a|false
+loose|loose_pkey|false|false|1|person_pkey|false
+person|person_born|false|false|1|born|true
+person|person_born|false|false|2|name|false
+person|person_email_key|true|false|1|email|false
+person|person_pkey|true|true|1|id|false
+
+query
+SELECT column_name FROM mimir_catalog.index_columns WHERE table_name = 'edge' AND is_primary ORDER BY ordinal_position
+----
+b
+a
+
+query
+EXPLAIN SELECT 1 FROM information_schema.tables WHERE table_name = 'x'
+----
+Project (1 columns)
+  Filter
+    System Table information_schema.tables
+
+# They follow the schema, also for cached statements and after a reopen.
+
+statement ok
+DROP TABLE loose
+
+statement ok
+DROP INDEX person_born
+
+query
+SELECT table_name FROM information_schema.tables
+----
+edge
+person
+
+reopen
+
+query
+SELECT index_name FROM mimir_catalog.index_columns WHERE table_name = 'person' ORDER BY 1
+----
+person_email_key
+person_pkey
+
+query
+SELECT column_default FROM information_schema.columns WHERE column_default IS NOT NULL ORDER BY column_name
+----
+0.5 + 0.5
+'n/a'
+
+# They are read-only and their schemas hold nothing else.
+
+statement error 3F000
+INSERT INTO information_schema.tables VALUES ('a', 'b', 'c', 'd')
+
+statement error 42P01
+SELECT * FROM information_schema.nosuch
+
+statement error 42P01
+SELECT * FROM other_schema.person
+
+query
+SELECT count(*) FROM public.person
+----
+0

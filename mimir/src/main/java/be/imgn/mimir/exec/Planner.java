@@ -395,6 +395,10 @@ final class Planner {
             Plan plan = renamed(query(cte.query()), cte);
             return new Source(plan.root(), plan.scope(alias));
         }
+        Plan system = SystemTables.plan(ref.name(), catalog);
+        if (system != null) {
+            return new Source(system.root(), system.scope(alias));
+        }
         Table table = catalog.requireTable(ref.name());
         RowSource indexed = where == null ? null : IndexChooser.choose(table, alias, where, params);
         return new Source(indexed != null ? indexed : new Operators.SeqScan(table), Scope.of(table, alias));

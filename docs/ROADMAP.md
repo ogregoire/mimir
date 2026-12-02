@@ -31,7 +31,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 1. [x] Exclusive lock on the data file: a directory cannot be opened twice (`55006`).
 2. [x] Public API additions the driver needs: `PreparedQuery.kind()` (`StatementKind`),
    `Session.prepare(sql, returning)` for generated keys, `OffsetDateTime` parameters.
-3. [ ] Catalog through SQL: `information_schema.tables`, `information_schema.columns`,
+3. [x] Catalog through SQL: `information_schema.tables`, `information_schema.columns`,
    `mimir_catalog.index_columns`.
 4. [ ] Driver core: URL and properties, shared databases per directory, `MimirDataSource`,
    connections (autocommit, transactions, savepoints), exception mapping.

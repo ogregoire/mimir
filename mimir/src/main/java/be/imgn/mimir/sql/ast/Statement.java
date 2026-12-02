@@ -134,6 +134,7 @@ public sealed interface Statement
      * @param unique whether the values must be unique
      * @param identity whether the column is an identity column
      * @param defaultValue the DEFAULT expression, or null
+     * @param defaultText the DEFAULT expression as written, or null
      * @param check the CHECK condition, or null
      * @param references the referenced table and columns
      */
@@ -145,6 +146,7 @@ public sealed interface Statement
             boolean unique,
             boolean identity,
             @Nullable Expr defaultValue,
+            @Nullable String defaultText,
             @Nullable Expr check,
             @Nullable Reference references) {}
 

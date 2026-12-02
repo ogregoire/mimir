@@ -13,6 +13,8 @@ import java.util.Set;
 /** A validated {@code CREATE TABLE}: columns, checks, and the keys that need a unique index. */
 final class TableDefinition {
 
+    private static final String PRIMARY_SUFFIX = "_pkey";
+
     private final String name;
     private final List<Column> columns = new ArrayList<>();
     private final List<Expr> checks = new ArrayList<>();
@@ -48,7 +50,8 @@ final class TableDefinition {
     }
 
     Table build(HeapFile heap, long catalogTid) {
-        return new Table(name, columns, checks, heap, catalogTid);
+        return new Table(name, columns, checks, heap, catalogTid)
+                .primaryKeyIndex(hasPrimaryKey ? name + PRIMARY_SUFFIX : null);
     }
 
     private static Set<String> primaryKeyColumns(Statement.CreateTable definition) {
@@ -66,7 +69,8 @@ final class TableDefinition {
             throw unsupportedForeignKey();
         }
         boolean notNull = column.notNull() || column.primaryKey() || column.identity() || inPrimaryKey;
-        columns.add(new Column(column.name(), column.type(), notNull, column.identity(), column.defaultValue()));
+        columns.add(new Column(
+                column.name(), column.type(), notNull, column.identity(), column.defaultValue(), column.defaultText()));
         if (column.check() != null) {
             checks.add(column.check());
         }
@@ -102,7 +106,7 @@ final class TableDefinition {
                     "multiple primary keys for table \"" + name + "\" are not allowed");
         }
         hasPrimaryKey = true;
-        addKey(name + "_pkey", keyColumns);
+        addKey(name + PRIMARY_SUFFIX, keyColumns);
     }
 
     private void addKey(String indexName, List<String> keyColumns) {

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import org.jspecify.annotations.Nullable;
 
 /** A table: its columns, constraints, storage and indexes. */
 public final class Table {
@@ -29,6 +30,7 @@ public final class Table {
     private final ReentrantLock vacuumLock = new ReentrantLock();
     private final AtomicLong garbage = new AtomicLong();
     private volatile long versions;
+    private volatile @Nullable String primaryKeyIndex;
 
     Table(String name, List<Column> columns, List<Expr> checks, HeapFile heap, long catalogTid) {
         this.name = name;
@@ -159,6 +161,21 @@ public final class Table {
             }
         }
         return -1;
+    }
+
+    /**
+     * Returns the name of the index that enforces the primary key.
+     *
+     * @return the index name, or null if the table has no primary key
+     */
+    public @Nullable String primaryKeyIndex() {
+        return primaryKeyIndex;
+    }
+
+    /** Records which index enforces the primary key, and returns this. */
+    Table primaryKeyIndex(@Nullable String index) {
+        primaryKeyIndex = index;
+        return this;
     }
 
     long catalogTid() {

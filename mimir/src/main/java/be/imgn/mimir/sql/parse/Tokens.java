@@ -34,6 +34,11 @@ final class Tokens {
         return lexer.start();
     }
 
+    /** The SQL text from a {@link #mark()} up to the current token, without surrounding white space. */
+    String textSince(int mark) {
+        return lexer.textSince(mark);
+    }
+
     void reset(int mark) {
         lexer.reset(mark);
     }

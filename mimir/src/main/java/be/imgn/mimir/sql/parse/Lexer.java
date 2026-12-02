@@ -77,6 +77,11 @@ final class Lexer {
         return start;
     }
 
+    /** The SQL text from a token start previously obtained from {@link #start()} up to the current token. */
+    String textSince(int from) {
+        return sql.substring(from, start).strip();
+    }
+
     /** Re-positions the lexer on a token start previously obtained from {@link #start()}. */
     void reset(int tokenStart) {
         position = tokenStart;

@@ -28,6 +28,12 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `sqrt`, `now`.
 - **Aggregates**: `count(*)`, `count`, `sum`, `avg`, `min`, `max`, each with `DISTINCT`.
 - `EXPLAIN query`.
+- **Catalog**, read-only: `information_schema.tables` (`table_catalog`, `table_schema`,
+  `table_name`, `table_type`), `information_schema.columns` (`table_catalog`, `table_schema`,
+  `table_name`, `column_name`, `ordinal_position`, `column_default`, `is_nullable`, `data_type`,
+  `character_maximum_length`, `numeric_precision`, `numeric_scale`, `is_identity`) and
+  `mimir_catalog.index_columns` (`table_name`, `index_name`, `is_unique`, `is_primary`,
+  `ordinal_position`, `column_name`, `is_descending`). The only schema for tables is `public`.
 - `VACUUM [table]`: removes row versions nobody can see any more. It also runs by itself after a
   commit once a table has collected 1000 deleted versions and a fifth of its size. Not allowed
   inside a transaction block (`25001`).

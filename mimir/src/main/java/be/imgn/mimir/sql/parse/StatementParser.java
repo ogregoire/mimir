@@ -63,7 +63,9 @@ final class StatementParser {
         });
         COLUMN_CONSTRAINTS.put(Keyword.DEFAULT, (p, c) -> {
             p.tokens.advance();
+            int start = p.tokens.mark();
             c.defaultValue = p.queries.expr();
+            c.defaultText = p.tokens.textSince(start);
         });
         COLUMN_CONSTRAINTS.put(Keyword.CHECK, (p, c) -> {
             p.tokens.advance();
@@ -430,6 +432,7 @@ final class StatementParser {
         private boolean unique;
         private boolean identity;
         private @Nullable Expr defaultValue;
+        private @Nullable String defaultText;
         private @Nullable Expr check;
         private Statement.@Nullable Reference references;
 
@@ -440,7 +443,16 @@ final class StatementParser {
         Statement.ColumnDef build() {
             DataType columnType = Objects.requireNonNull(type);
             return new Statement.ColumnDef(
-                    name, columnType, notNull, primaryKey, unique, identity, defaultValue, check, references);
+                    name,
+                    columnType,
+                    notNull,
+                    primaryKey,
+                    unique,
+                    identity,
+                    defaultValue,
+                    defaultText,
+                    check,
+                    references);
         }
     }
 }
