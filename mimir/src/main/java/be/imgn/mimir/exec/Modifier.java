@@ -165,7 +165,7 @@ final class Modifier {
         RowRules rules = new RowRules(table, params);
         Returning returning = new Returning(table, qualifier, update.returning(), params);
         Executor.requireParameters(params.count(), values);
-        List<Match> matches = matches(table, condition, values);
+        List<Match> matches = matches(table, qualifier, update.where(), condition, values);
         for (Match match : matches) {
             Object[] row = match.row().clone();
             for (int i = 0; i < targets.length; i++) {
@@ -189,7 +189,7 @@ final class Modifier {
         Eval condition = delete.where() == null ? null : compiler.condition(delete.where(), "WHERE");
         Returning returning = new Returning(table, qualifier, delete.returning(), params);
         Executor.requireParameters(params.count(), values);
-        List<Match> matches = matches(table, condition, values);
+        List<Match> matches = matches(table, qualifier, delete.where(), condition, values);
         for (Match match : matches) {
             TableWriter.delete(table, match.tid(), match.row());
             returning.add(match.row(), values);
@@ -199,7 +199,7 @@ final class Modifier {
 
     Outcome truncate(Statement.Truncate truncate) {
         Table table = catalog.requireTable(truncate.table());
-        for (Match match : matches(table, null, new Object[0])) {
+        for (Match match : matches(table, table.name(), null, null, new Object[0])) {
             TableWriter.delete(table, match.tid(), match.row());
         }
         table.identity().set(Table.IDENTITY_UNKNOWN);
@@ -207,13 +207,18 @@ final class Modifier {
     }
 
     /** Collects the rows to change before changing any, so a statement never sees its own writes. */
-    private static List<Match> matches(Table table, @Nullable Eval condition, Object[] values) {
+    private List<Match> matches(
+            Table table, String qualifier, @Nullable Expr where, @Nullable Eval condition, Object[] values) {
+        RowSource indexed = where == null ? null : IndexChooser.choose(table, qualifier, where, params);
+        RowSource source = indexed != null ? indexed : new Operators.SeqScan(table);
+        Executor.requireParameters(params.count(), values);
         List<Match> matches = new ArrayList<>();
-        TableWriter.scan(table, (tid, row) -> {
+        source.open(values);
+        for (Object[] row = source.next(); row != null; row = source.next()) {
             if (condition == null || Boolean.TRUE.equals(condition.eval(row, values))) {
-                matches.add(new Match(tid, row));
+                matches.add(new Match(source.tid(), row));
             }
-        });
+        }
         return matches;
     }
 

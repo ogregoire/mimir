@@ -27,7 +27,7 @@ final class Operators {
     }
 
     /** Reads every row of a table. */
-    static final class SeqScan implements Operator {
+    static final class SeqScan implements RowSource {
         private final Table table;
         private @Nullable HeapCursor cursor;
 
@@ -47,6 +47,12 @@ final class Operators {
                 return null;
             }
             return RowCodec.decode(scan.page(), scan.offset(), scan.length(), table.types());
+        }
+
+        @Override
+        public long tid() {
+            HeapCursor scan = cursor;
+            return scan == null ? -1 : scan.tid();
         }
 
         @Override

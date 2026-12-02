@@ -1,0 +1,206 @@
+# Index scans: the planner uses indexes, and results equal those of a sequential scan.
+
+statement ok
+CREATE TABLE ev (id INT PRIMARY KEY, kind TEXT, at DATE, score NUMERIC(6, 2), n BIGINT)
+
+statement ok
+CREATE INDEX ev_kind_at ON ev (kind, at DESC)
+
+statement ok
+CREATE INDEX ev_n ON ev (n)
+
+statement ok
+INSERT INTO ev VALUES
+    (1, 'a', '2026-01-01', 1.50, 10),
+    (2, 'a', '2026-01-02', 2.50, 20),
+    (3, 'a', '2026-01-03', NULL, NULL),
+    (4, 'b', '2026-01-01', 4.00, 20),
+    (5, 'b', NULL, 5.25, 30),
+    (6, NULL, '2026-01-05', 6.00, 40),
+    (7, 'ab', '2026-01-02', 7.00, -5)
+
+query
+EXPLAIN SELECT * FROM ev WHERE id = 3
+----
+Project (5 columns)
+  Filter
+    Index Scan using ev_pkey on ev (1 key columns)
+
+query
+EXPLAIN SELECT id FROM ev WHERE kind = 'a' AND at >= '2026-01-02' AND n > 0
+----
+Project (1 columns)
+  Filter
+    Index Scan using ev_kind_at on ev (1 key columns and a range)
+
+query
+EXPLAIN SELECT id FROM ev WHERE score > 1
+----
+Project (1 columns)
+  Filter
+    Seq Scan on ev
+
+query
+SELECT id, kind FROM ev WHERE id = 3
+----
+3|a
+
+query
+SELECT id FROM ev WHERE 5 = id OR id = 6 ORDER BY id
+----
+5
+6
+
+query
+SELECT id FROM ev WHERE id = 99
+----
+
+query
+SELECT id FROM ev WHERE id = NULL
+----
+
+query
+SELECT id FROM ev WHERE id = '4'
+----
+4
+
+query
+SELECT id FROM ev WHERE id > 2 AND id <= 5 ORDER BY id
+----
+3
+4
+5
+
+query
+SELECT id FROM ev WHERE id BETWEEN 6 AND 100 ORDER BY id
+----
+6
+7
+
+query
+SELECT id FROM ev WHERE id < 2.5 ORDER BY id
+----
+1
+2
+
+query
+SELECT id FROM ev WHERE kind = 'a' ORDER BY id
+----
+1
+2
+3
+
+query
+SELECT id FROM ev WHERE kind = 'a' AND at = '2026-01-02'
+----
+2
+
+query
+SELECT id FROM ev WHERE kind = 'a' AND at > '2026-01-01' ORDER BY id
+----
+2
+3
+
+query
+SELECT id FROM ev WHERE kind = 'a' AND at < DATE '2026-01-03' ORDER BY id
+----
+1
+2
+
+query
+SELECT id FROM ev WHERE kind = 'b' AND at <= '2026-12-31'
+----
+4
+
+query
+SELECT id FROM ev WHERE kind > 'a' ORDER BY id
+----
+4
+5
+7
+
+query
+SELECT id FROM ev WHERE kind < 'b' ORDER BY id
+----
+1
+2
+3
+7
+
+query
+SELECT id FROM ev WHERE n = 20 ORDER BY id
+----
+2
+4
+
+query
+SELECT id FROM ev WHERE n >= 30 ORDER BY id
+----
+5
+6
+
+query
+SELECT id FROM ev WHERE n < 15 ORDER BY id
+----
+1
+7
+
+query
+SELECT e.id, f.id FROM ev e JOIN ev f ON f.n = e.n AND f.id > e.id WHERE e.n = 20
+----
+2|4
+
+statement count 2
+UPDATE ev SET n = n + 1 WHERE n = 20
+
+query
+SELECT id, n FROM ev WHERE n = 21 ORDER BY id
+----
+2|21
+4|21
+
+query
+SELECT count(*) FROM ev WHERE n = 20
+----
+0
+
+statement count 1
+UPDATE ev SET id = 70, kind = 'z' WHERE id = 7
+
+query
+SELECT id FROM ev WHERE kind = 'z'
+----
+70
+
+query
+SELECT count(*) FROM ev WHERE id = 7 OR kind = 'ab'
+----
+0
+
+statement count 3
+DELETE FROM ev WHERE kind = 'a'
+
+query
+SELECT id FROM ev WHERE kind = 'a'
+----
+
+query
+SELECT id FROM ev WHERE id >= 1 ORDER BY id
+----
+4
+5
+6
+70
+
+reopen
+
+query
+SELECT id FROM ev WHERE kind = 'b' AND at = '2026-01-01'
+----
+4
+
+query
+SELECT id FROM ev WHERE n > 21 ORDER BY id
+----
+5
+6

@@ -179,7 +179,7 @@ final class Planner {
     private Plan select(Query.Select select, List<Query.OrderItem> orderBy) {
         Source source = select.from() == null
                 ? new Source(new Operators.Rows(List.<Eval[]>of(new Eval[0])), Scope.EMPTY)
-                : from(select.from());
+                : from(select.from(), select.where());
         Operator op = source.op();
         ExprCompiler compiler = new ExprCompiler(source.scope(), params);
         if (select.where() != null) {
@@ -349,9 +349,17 @@ final class Planner {
 
     // ---------------------------------------------------------------- FROM
 
+    /** Plans a {@code FROM} clause; a single table may be read through an index chosen for the condition. */
+    private Source from(Query.TableRef ref, @Nullable Expr where) {
+        if (ref instanceof Query.Table table) {
+            return table(table, where);
+        }
+        return from(ref);
+    }
+
     private Source from(Query.TableRef ref) {
         if (ref instanceof Query.Table table) {
-            return table(table);
+            return table(table, null);
         }
         if (ref instanceof Query.Derived derived) {
             Plan plan = query(derived.query());
@@ -372,7 +380,7 @@ final class Planner {
         return new Source(op, scope);
     }
 
-    private Source table(Query.Table ref) {
+    private Source table(Query.Table ref, @Nullable Expr where) {
         String alias = ref.alias() != null ? ref.alias() : ref.name().name();
         Query cte = ref.name().schema() == null ? ctes.get(ref.name().name()) : null;
         if (cte != null) {
@@ -380,7 +388,8 @@ final class Planner {
             return new Source(plan.root(), plan.scope(alias));
         }
         Table table = catalog.requireTable(ref.name());
-        return new Source(new Operators.SeqScan(table), Scope.of(table, alias));
+        RowSource indexed = where == null ? null : IndexChooser.choose(table, alias, where, params);
+        return new Source(indexed != null ? indexed : new Operators.SeqScan(table), Scope.of(table, alias));
     }
 
     private record Source(Operator op, Scope scope) {}
