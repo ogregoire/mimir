@@ -22,11 +22,29 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 
 ## Current milestone: 6. Durability
 
-Not started. To plan when resuming: WAL record format and `Wal` SPI (`FileWal`), `WriteBarrier`
-hook (WAL before data), group commit, checkpoints, crash recovery. ADR 0010 lists what recovery
-changes in the transaction layer: commits must be logged, and the versions of transactions that
-did not commit must be undone or ignored after a crash. The catalog heap is unversioned and DDL
-is not transactional; decide whether that survives recovery.
+Goal: a crash at any instant loses no committed work, keeps no uncommitted work and tears no
+page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commit each:
+
+1. [ ] Page checksums (CRC32C, format version 3) and write-path fixes the log depends on: every
+   page initialisation marks its frame dirty under the latch, `BufferPool.flush` waits for
+   evictions in flight, a torn file size is rounded down, pages can be overwritten without
+   being read.
+2. [ ] `wal` core: `Wal` SPI and `FileWal` (16 MB segments, CRC-framed records, written/forced
+   watermarks, group commit, torn tails).
+3. [ ] Page journal: every exclusive latch section logs the bytes it changed (a full page image
+   for the first change after a checkpoint) and stamps the page LSN; the write barrier forces
+   the log first (WAL before data).
+4. [ ] Atomic groups for B+tree splits and file creation; heap tail repair on open.
+5. [ ] Undo as data, stored in the same log record as the change it undoes; compensation
+   records; `COMMIT`/`ABORT`; commit waits for the log.
+6. [ ] DDL undo: a crash in the middle of `CREATE`/`DROP` leaves the catalog as before.
+7. [ ] Recovery (analysis, redo, undo of losers) and checkpoints; crash tests with
+   fault-injecting stores.
+8. [ ] Public durability option: `Mimir.open(Path, DatabaseOptions)`, `Durability.SYNC`
+   (default) or `RELAXED`.
+9. [ ] Docs: ADR 0011, `ARCHITECTURE.md`.
+
+Until step 7 the log is written but never read: it is reset at every open.
 
 ## Milestone 5 as delivered
 
