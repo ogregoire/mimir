@@ -26,24 +26,24 @@ class ExpressionParserTest {
 
     @Test
     void literals() {
-        same("42", lit(42L));
-        same("-42", lit(-42L));
-        same("1.50", lit(new BigDecimal("1.50")));
-        same(".5e1", lit(new BigDecimal(".5e1")));
-        same("99999999999999999999", lit(new BigDecimal("99999999999999999999")));
-        same("'it''s'", lit("it's"));
-        same("TRUE", lit(true));
-        same("null", lit(null));
-        same("DATE '2026-01-02'", new Expr.Cast(lit("2026-01-02"), DataType.of(TypeKind.DATE)));
+        assertThat(expr("42")).isEqualTo(lit(42L));
+        assertThat(expr("-42")).isEqualTo(lit(-42L));
+        assertThat(expr("1.50")).isEqualTo(lit(new BigDecimal("1.50")));
+        assertThat(expr(".5e1")).isEqualTo(lit(new BigDecimal(".5e1")));
+        assertThat(expr("99999999999999999999")).isEqualTo(lit(new BigDecimal("99999999999999999999")));
+        assertThat(expr("'it''s'")).isEqualTo(lit("it's"));
+        assertThat(expr("TRUE")).isEqualTo(lit(true));
+        assertThat(expr("null")).isEqualTo(lit(null));
+        assertThat(expr("DATE '2026-01-02'")).isEqualTo(new Expr.Cast(lit("2026-01-02"), DataType.of(TypeKind.DATE)));
     }
 
     @Test
     void arithmeticPrecedenceAndAssociativity() {
-        same("1 + 2 * 3", bin(ADD, lit(1L), bin(MUL, lit(2L), lit(3L))));
-        same("(1 + 2) * 3", bin(MUL, bin(ADD, lit(1L), lit(2L)), lit(3L)));
-        same("1 - 2 - 3", bin(SUB, bin(SUB, lit(1L), lit(2L)), lit(3L)));
-        same("-a * 2", bin(MUL, new Expr.Negate(col("a")), lit(2L)));
-        same("a || b || 'x'", bin(CONCAT, bin(CONCAT, col("a"), col("b")), lit("x")));
+        assertThat(expr("1 + 2 * 3")).isEqualTo(bin(ADD, lit(1L), bin(MUL, lit(2L), lit(3L))));
+        assertThat(expr("(1 + 2) * 3")).isEqualTo(bin(MUL, bin(ADD, lit(1L), lit(2L)), lit(3L)));
+        assertThat(expr("1 - 2 - 3")).isEqualTo(bin(SUB, bin(SUB, lit(1L), lit(2L)), lit(3L)));
+        assertThat(expr("-a * 2")).isEqualTo(bin(MUL, new Expr.Negate(col("a")), lit(2L)));
+        assertThat(expr("a || b || 'x'")).isEqualTo(bin(CONCAT, bin(CONCAT, col("a"), col("b")), lit("x")));
     }
 
     @Test
@@ -54,56 +54,59 @@ class ExpressionParserTest {
                         OR,
                         bin(EQ, col("a"), lit(1L)),
                         bin(AND, bin(LT, col("b"), lit(2L)), new Expr.Not(bin(GE, col("c"), lit(3L))))));
-        same("a != 1", bin(NE, col("a"), lit(1L)));
-        same("a <> 1", bin(NE, col("a"), lit(1L)));
+        assertThat(expr("a != 1")).isEqualTo(bin(NE, col("a"), lit(1L)));
+        assertThat(expr("a <> 1")).isEqualTo(bin(NE, col("a"), lit(1L)));
     }
 
     @Test
     void predicates() {
-        same("a IS NULL", new Expr.IsNull(col("a"), false));
-        same("a IS NOT NULL", new Expr.IsNull(col("a"), true));
-        same("a NOTNULL", new Expr.IsNull(col("a"), true));
-        same("a BETWEEN 1 AND 2 AND b", bin(AND, new Expr.Between(col("a"), lit(1L), lit(2L), false), col("b")));
-        same("a NOT BETWEEN 1 AND 2", new Expr.Between(col("a"), lit(1L), lit(2L), true));
-        same("a IN (1, 2)", new Expr.InList(col("a"), List.of(lit(1L), lit(2L)), false));
-        same("a NOT IN (1)", new Expr.InList(col("a"), List.of(lit(1L)), true));
-        same("a LIKE 'x%'", new Expr.Like(col("a"), lit("x%"), false, false));
-        same("a NOT ILIKE 'x%'", new Expr.Like(col("a"), lit("x%"), true, true));
-        same("a + 1 IN (2)", new Expr.InList(bin(ADD, col("a"), lit(1L)), List.of(lit(2L)), false));
+        assertThat(expr("a IS NULL")).isEqualTo(new Expr.IsNull(col("a"), false));
+        assertThat(expr("a IS NOT NULL")).isEqualTo(new Expr.IsNull(col("a"), true));
+        assertThat(expr("a NOTNULL")).isEqualTo(new Expr.IsNull(col("a"), true));
+        assertThat(expr("a BETWEEN 1 AND 2 AND b"))
+                .isEqualTo(bin(AND, new Expr.Between(col("a"), lit(1L), lit(2L), false), col("b")));
+        assertThat(expr("a NOT BETWEEN 1 AND 2")).isEqualTo(new Expr.Between(col("a"), lit(1L), lit(2L), true));
+        assertThat(expr("a IN (1, 2)")).isEqualTo(new Expr.InList(col("a"), List.of(lit(1L), lit(2L)), false));
+        assertThat(expr("a NOT IN (1)")).isEqualTo(new Expr.InList(col("a"), List.of(lit(1L)), true));
+        assertThat(expr("a LIKE 'x%'")).isEqualTo(new Expr.Like(col("a"), lit("x%"), false, false));
+        assertThat(expr("a NOT ILIKE 'x%'")).isEqualTo(new Expr.Like(col("a"), lit("x%"), true, true));
+        assertThat(expr("a + 1 IN (2)"))
+                .isEqualTo(new Expr.InList(bin(ADD, col("a"), lit(1L)), List.of(lit(2L)), false));
     }
 
     @Test
     void castsCallsAndCase() {
-        same("a::int + 1", bin(ADD, new Expr.Cast(col("a"), DataType.of(TypeKind.INTEGER)), lit(1L)));
-        same("CAST(a AS numeric(10, 2))", new Expr.Cast(col("a"), new DataType(TypeKind.NUMERIC, 10, 2)));
-        same("a::double precision", new Expr.Cast(col("a"), DataType.of(TypeKind.DOUBLE)));
-        same("a::timestamp with time zone", new Expr.Cast(col("a"), DataType.of(TypeKind.TIMESTAMPTZ)));
-        same("a::character varying(5)", new Expr.Cast(col("a"), new DataType(TypeKind.TEXT, 5, 0)));
-        same("count(*)", new Expr.Call("count", List.of(), false, true, 8));
-        same("COUNT(DISTINCT a)", new Expr.Call("count", List.of(col("a")), true, false, 8));
-        same("now()", new Expr.Call("now", List.of(), false, false, 8));
-        same("CASE WHEN a THEN 1 ELSE 2 END", new Expr.Case(null, List.of(new Expr.When(col("a"), lit(1L))), lit(2L)));
-        same("CASE a WHEN 1 THEN 'x' END", new Expr.Case(col("a"), List.of(new Expr.When(lit(1L), lit("x"))), null));
+        assertThat(expr("a::int + 1"))
+                .isEqualTo(bin(ADD, new Expr.Cast(col("a"), DataType.of(TypeKind.INTEGER)), lit(1L)));
+        assertThat(expr("CAST(a AS numeric(10, 2))"))
+                .isEqualTo(new Expr.Cast(col("a"), new DataType(TypeKind.NUMERIC, 10, 2)));
+        assertThat(expr("a::double precision")).isEqualTo(new Expr.Cast(col("a"), DataType.of(TypeKind.DOUBLE)));
+        assertThat(expr("a::timestamp with time zone"))
+                .isEqualTo(new Expr.Cast(col("a"), DataType.of(TypeKind.TIMESTAMPTZ)));
+        assertThat(expr("a::character varying(5)"))
+                .isEqualTo(new Expr.Cast(col("a"), new DataType(TypeKind.TEXT, 5, 0)));
+        assertThat(expr("count(*)")).isEqualTo(new Expr.Call("count", List.of(), false, true));
+        assertThat(expr("COUNT(DISTINCT a)")).isEqualTo(new Expr.Call("count", List.of(col("a")), true, false));
+        assertThat(expr("now()")).isEqualTo(new Expr.Call("now", List.of(), false, false));
+        assertThat(expr("CASE WHEN a THEN 1 ELSE 2 END"))
+                .isEqualTo(new Expr.Case(null, List.of(new Expr.When(col("a"), lit(1L))), lit(2L)));
+        assertThat(expr("CASE a WHEN 1 THEN 'x' END"))
+                .isEqualTo(new Expr.Case(col("a"), List.of(new Expr.When(lit(1L), lit("x"))), null));
     }
 
     @Test
     void namesParametersAndSubqueries() {
-        same("t.a", new Expr.Column("t", "a", 8));
-        same("Foo", col("foo"));
-        same("\"Foo\"\"Bar\"", col("Foo\"Bar"));
-        same("$2 + ?", bin(ADD, new Expr.Param(2), new Expr.Param(1)));
+        assertThat(expr("t.a")).isEqualTo(new Expr.Column("t", "a"));
+        assertThat(expr("Foo")).isEqualTo(col("foo"));
+        assertThat(expr("\"Foo\"\"Bar\"")).isEqualTo(col("Foo\"Bar"));
+        assertThat(expr("$2 + ?")).isEqualTo(bin(ADD, new Expr.Param(2), new Expr.Param(1)));
         assertThat(expr("EXISTS (SELECT 1)")).isInstanceOf(Expr.Exists.class);
         assertThat(expr("(SELECT 1)")).isInstanceOf(Expr.Subquery.class);
         assertThat(expr("a IN (SELECT 1)")).isInstanceOf(Expr.InQuery.class);
     }
 
-    /** Compares expressions ignoring the source positions they carry. */
     private static void same(String sql, Expr expected) {
-        assertThat(withoutPositions(expr(sql))).isEqualTo(withoutPositions(expected));
-    }
-
-    private static String withoutPositions(Expr expr) {
-        return expr.toString().replaceAll("position=\\d+", "position=_");
+        assertThat(expr(sql)).isEqualTo(expected);
     }
 
     private static Expr expr(String sql) {
@@ -117,7 +120,7 @@ class ExpressionParserTest {
     }
 
     private static Expr col(String name) {
-        return new Expr.Column(null, name, 8);
+        return new Expr.Column(null, name);
     }
 
     private static Expr bin(BinaryOp op, Expr left, Expr right) {

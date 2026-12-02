@@ -4,7 +4,7 @@ import be.imgn.mimir.DataType;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
-/** A scalar expression. */
+/** A scalar expression. Expressions carry no source positions, so equal text gives equal trees. */
 public sealed interface Expr {
 
     /**
@@ -19,9 +19,8 @@ public sealed interface Expr {
      *
      * @param qualifier the table name or alias qualifying the name, or null
      * @param name the name
-     * @param position the one-based position in the SQL text, for error messages
      */
-    record Column(@Nullable String qualifier, String name, int position) implements Expr {}
+    record Column(@Nullable String qualifier, String name) implements Expr {}
 
     /**
      * A statement parameter, numbered from one.
@@ -134,9 +133,8 @@ public sealed interface Expr {
      * @param args the arguments
      * @param distinct whether DISTINCT was given
      * @param star whether the argument list is a star
-     * @param position the one-based position in the SQL text, for error messages
      */
-    record Call(String name, List<Expr> args, boolean distinct, boolean star, int position) implements Expr {}
+    record Call(String name, List<Expr> args, boolean distinct, boolean star) implements Expr {}
 
     /**
      * A scalar subquery.

@@ -1,0 +1,29 @@
+package be.imgn.mimir.exec;
+
+import org.jspecify.annotations.Nullable;
+
+/** A node of an execution plan that produces rows on demand. */
+public interface Operator {
+
+    /**
+     * Prepares the operator for a new execution.
+     *
+     * @param params the statement parameters
+     */
+    void open(Object[] params);
+
+    /**
+     * Produces the next row.
+     *
+     * @return the row, or null when there are no more
+     */
+    Object @Nullable [] next();
+
+    /**
+     * Appends a one-line description of this operator and, indented below it, of its inputs.
+     *
+     * @param out where to write
+     * @param depth the indentation level
+     */
+    void explain(StringBuilder out, int depth);
+}

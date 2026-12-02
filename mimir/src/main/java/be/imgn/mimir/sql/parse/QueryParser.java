@@ -291,11 +291,10 @@ final class QueryParser {
 
     /** An expression starting with a name: a column, a function call or a typed literal. */
     private Expr named() {
-        int position = tokens.position();
         boolean quoted = tokens.at(TokenKind.QUOTED_IDENTIFIER);
         String name = tokens.identifier();
         if (tokens.at(TokenKind.LPAREN)) {
-            return call(name, position);
+            return call(name);
         }
         if (tokens.at(TokenKind.STRING) && !quoted) {
             TypeKind kind = TypeNames.find(name);
@@ -305,21 +304,21 @@ final class QueryParser {
             return new Expr.Cast(new Expr.Literal(tokens.string()), DataType.of(kind));
         }
         if (tokens.accept(TokenKind.DOT)) {
-            return new Expr.Column(name, tokens.label(), position);
+            return new Expr.Column(name, tokens.label());
         }
-        return new Expr.Column(null, name, position);
+        return new Expr.Column(null, name);
     }
 
-    private Expr call(String name, int position) {
+    private Expr call(String name) {
         tokens.expect(TokenKind.LPAREN);
         if (tokens.accept(TokenKind.STAR)) {
             tokens.expect(TokenKind.RPAREN);
-            return new Expr.Call(name, List.of(), false, true, position);
+            return new Expr.Call(name, List.of(), false, true);
         }
         boolean distinct = tokens.accept(Keyword.DISTINCT);
         List<Expr> args = tokens.at(TokenKind.RPAREN) ? List.of() : exprList();
         tokens.expect(TokenKind.RPAREN);
-        return new Expr.Call(name, args, distinct, false, position);
+        return new Expr.Call(name, args, distinct, false);
     }
 
     private Expr caseExpr() {
