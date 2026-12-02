@@ -8,8 +8,6 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
 
 ## Data integrity and schema
 
-- [ ] **Foreign key actions.** `CASCADE`, `SET NULL` and `SET DEFAULT` are rejected with `0A000`;
-  only `NO ACTION` and `RESTRICT` work. (in progress, see the roadmap)
 - [ ] **`ALTER TABLE`.** Nothing of it: no adding or dropping columns or constraints, no renaming.
   A schema can only change by creating a new table and copying.
 - [ ] **Transactional DDL.** `CREATE` and `DROP` cannot run inside a transaction block (`0A000`),

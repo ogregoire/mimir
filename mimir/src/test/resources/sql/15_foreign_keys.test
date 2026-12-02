@@ -291,3 +291,251 @@ DROP TABLE author
 
 statement ok
 DROP TABLE author, book
+
+# ---------------------------------------------------------------- actions
+
+statement ok
+CREATE TABLE team (id INT PRIMARY KEY, name TEXT)
+
+statement ok
+INSERT INTO team VALUES (0, 'nobody'), (1, 'red'), (2, 'blue'), (3, 'green')
+
+statement ok
+CREATE TABLE member (id INT PRIMARY KEY, team INT REFERENCES team ON DELETE CASCADE ON UPDATE CASCADE, name TEXT)
+
+statement ok
+CREATE TABLE locker (id INT PRIMARY KEY, team INT REFERENCES team ON DELETE SET NULL ON UPDATE SET NULL)
+
+statement ok
+CREATE TABLE car (id INT PRIMARY KEY, team INT DEFAULT 0 REFERENCES team ON DELETE SET DEFAULT ON UPDATE SET DEFAULT)
+
+# A third level: tasks follow their member.
+statement ok
+CREATE TABLE task (id INT PRIMARY KEY, member INT NOT NULL REFERENCES member ON DELETE CASCADE ON UPDATE CASCADE)
+
+statement ok
+INSERT INTO member VALUES (10, 1, 'ann'), (11, 1, 'ben'), (20, 2, 'cat'), (30, 3, 'dan'), (40, NULL, 'eve')
+
+statement ok
+INSERT INTO locker VALUES (1, 1), (2, 2), (3, 3)
+
+statement ok
+INSERT INTO car VALUES (1, 1), (2, 2), (3, 3)
+
+statement ok
+INSERT INTO task VALUES (100, 10), (101, 10), (110, 11), (200, 20), (300, 30)
+
+# The count is that of the statement's own table.
+statement count 1
+DELETE FROM team WHERE id = 1
+
+query
+SELECT id, team, name FROM member ORDER BY id
+----
+20|2|cat
+30|3|dan
+40|NULL|eve
+
+query
+SELECT id, member FROM task ORDER BY id
+----
+200|20
+300|30
+
+query
+SELECT id, team FROM locker ORDER BY id
+----
+1|NULL
+2|2
+3|3
+
+query
+SELECT id, team FROM car ORDER BY id
+----
+1|0
+2|2
+3|3
+
+statement count 1
+UPDATE team SET id = 22 WHERE id = 2
+
+query
+SELECT id, team, name FROM member ORDER BY id
+----
+20|22|cat
+30|3|dan
+40|NULL|eve
+
+query
+SELECT l.team, c.team FROM locker l JOIN car c ON c.id = l.id WHERE l.id = 2
+----
+NULL|0
+
+# A key change travels down: tasks follow the member whose own key changes.
+statement count 1
+UPDATE member SET id = 21 WHERE id = 20
+
+query
+SELECT id, member FROM task ORDER BY id
+----
+200|21
+300|30
+
+# Undone with the transaction, or back to a savepoint.
+statement ok
+BEGIN
+
+statement ok
+SAVEPOINT before
+
+statement count 2
+DELETE FROM team WHERE id IN (3, 22)
+
+query
+SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM task), (SELECT count(*) FROM car WHERE team = 0)
+----
+1|0|3
+
+statement ok
+ROLLBACK TO before
+
+query
+SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM task), (SELECT count(*) FROM car WHERE team = 0)
+----
+3|2|2
+
+statement count 1
+DELETE FROM team WHERE id = 3
+
+statement ok
+ROLLBACK
+
+query
+SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM task), (SELECT count(*) FROM car WHERE team = 0)
+----
+3|2|2
+
+# SET DEFAULT needs the default to be a key, and SET NULL a column that takes nulls.
+statement count 1
+DELETE FROM car WHERE team = 0 AND id = 1
+
+statement error 23503
+DELETE FROM team WHERE id = 0
+
+statement ok
+CREATE TABLE seat (id INT PRIMARY KEY, team INT NOT NULL REFERENCES team ON DELETE SET NULL)
+
+statement ok
+INSERT INTO seat VALUES (1, 3)
+
+statement error 23502
+DELETE FROM team WHERE id = 3
+
+statement ok
+DROP TABLE seat
+
+# A cascade stops at a key that refuses.
+statement ok
+CREATE TABLE note (id INT PRIMARY KEY, task INT REFERENCES task ON DELETE RESTRICT)
+
+statement ok
+INSERT INTO note VALUES (1, 300)
+
+statement error 23503
+DELETE FROM team WHERE id = 3
+
+statement error 23503
+DELETE FROM member WHERE id = 30
+
+query
+SELECT count(*) FROM member WHERE id = 30
+----
+1
+
+statement ok
+DROP TABLE note
+
+# ON CONFLICT DO UPDATE changing a referenced key cascades as well.
+statement count 1
+INSERT INTO team VALUES (3, 'x') ON CONFLICT (id) DO UPDATE SET id = 33
+
+query
+SELECT team FROM member WHERE id = 30
+----
+33
+
+# A tree that references itself goes with its root, and a cycle of rows ends.
+statement ok
+CREATE TABLE tree (id INT PRIMARY KEY, parent INT REFERENCES tree ON DELETE CASCADE ON UPDATE CASCADE)
+
+statement ok
+INSERT INTO tree VALUES (1, NULL), (2, 1), (3, 2), (4, 3), (5, 1), (9, NULL), (7, 8), (8, 7)
+
+statement count 1
+UPDATE tree SET id = 50 WHERE id = 5
+
+statement count 1
+DELETE FROM tree WHERE id = 1
+
+statement count 1
+DELETE FROM tree WHERE id = 7
+
+query
+SELECT id FROM tree
+----
+9
+
+statement ok
+INSERT INTO tree SELECT 10, 9 UNION ALL SELECT 11, 10 UNION ALL SELECT 12, 11
+
+statement count 1
+UPDATE tree SET id = 90 WHERE id = 9
+
+query
+SELECT id, parent FROM tree ORDER BY id
+----
+10|90
+11|10
+12|11
+90|NULL
+
+# Two keys of one table pointing at the same row.
+statement ok
+CREATE TABLE match (id INT PRIMARY KEY, home INT REFERENCES team ON DELETE CASCADE, away INT REFERENCES team ON DELETE SET NULL)
+
+statement ok
+INSERT INTO match VALUES (1, 22, 33), (2, 33, 22), (3, 33, 33)
+
+statement count 1
+DELETE FROM team WHERE id = 22
+
+query
+SELECT id, home, away FROM match ORDER BY id
+----
+2|33|NULL
+3|33|33
+
+statement count 1
+DELETE FROM team WHERE id = 33
+
+query
+SELECT count(*) FROM match
+----
+0
+
+reopen
+
+# The cars set to the default still reference it.
+statement error 23503
+DELETE FROM team WHERE id = 0
+
+statement count 2
+DELETE FROM car
+
+statement count 1
+DELETE FROM team WHERE id = 0
+
+query
+SELECT (SELECT count(*) FROM team), (SELECT count(*) FROM member), (SELECT count(*) FROM car)
+----
+0|1|0

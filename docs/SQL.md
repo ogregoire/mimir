@@ -31,8 +31,9 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   constraint (`FOREIGN KEY (a, b) REFERENCES t [(x, y)]`). The referenced columns are the primary
   key when none are named, and must be exactly a primary key or a unique constraint. A row whose
   key has a null column references nothing (`MATCH SIMPLE`). `ON DELETE` and `ON UPDATE` take
-  `NO ACTION` (the default, checked when the statement ends) or `RESTRICT` (checked at once);
-  violations raise `23503`.
+  `NO ACTION` (the default, checked when the statement ends), `RESTRICT` (checked at once),
+  `CASCADE`, `SET NULL` or `SET DEFAULT`; actions follow chains of keys and stop at cycles.
+  Violations raise `23503`.
 - `EXPLAIN query`.
 - **Catalog**, read-only: `information_schema.tables` (`table_catalog`, `table_schema`,
   `table_name`, `table_type`), `information_schema.columns` (`table_catalog`, `table_schema`,

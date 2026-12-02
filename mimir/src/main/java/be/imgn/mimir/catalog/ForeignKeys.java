@@ -2,11 +2,9 @@ package be.imgn.mimir.catalog;
 
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
-import be.imgn.mimir.sql.ast.ReferentialAction;
 import be.imgn.mimir.sql.ast.Statement;
 import be.imgn.mimir.type.Casts;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -15,9 +13,6 @@ import org.jspecify.annotations.Nullable;
 
 /** Turns the foreign keys declared by a {@code CREATE TABLE} into {@link ForeignKey}s, or says why one cannot be. */
 final class ForeignKeys {
-
-    private static final Set<ReferentialAction> CHECKS =
-            EnumSet.of(ReferentialAction.NO_ACTION, ReferentialAction.RESTRICT);
 
     private ForeignKeys() {}
 
@@ -34,10 +29,6 @@ final class ForeignKeys {
         List<ForeignKey> keys = new ArrayList<>();
         for (Statement.ForeignKey key : declared) {
             Statement.Reference reference = key.references();
-            if (!CHECKS.contains(reference.onDelete()) || !CHECKS.contains(reference.onUpdate())) {
-                throw new MimirException(
-                        SqlState.FEATURE_NOT_SUPPORTED, "foreign key actions other than NO ACTION and RESTRICT");
-            }
             Table referenced = tables.apply(Catalog.localName(reference.table()));
             if (referenced == null) {
                 throw new MimirException(

@@ -190,11 +190,18 @@ final class KeySearch {
     /** A row found. */
     static final class Row {
         private final long tid;
+        private final long creator;
         private final Object[] values;
 
-        Row(long tid, Object[] values) {
+        Row(long tid, long creator, Object[] values) {
             this.tid = tid;
+            this.creator = creator;
             this.values = values;
+        }
+
+        /** The transaction that created its version. */
+        long creator() {
+            return creator;
         }
 
         /** The identifier of its version. */
@@ -228,7 +235,7 @@ final class KeySearch {
             }
             long pending = Versions.pending(xmin, xmax, transaction);
             if (pending == Versions.SETTLED && xmax == TupleHeader.NONE) {
-                rows.add(new Row(tid, values));
+                rows.add(new Row(tid, xmin, values));
             }
             return pending;
         }

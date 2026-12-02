@@ -108,27 +108,29 @@ final class Modifier {
 
     /** The expression supplying each column the statement does not set, or null for none. */
     private @Nullable Eval[] defaults(Table table, int[] targets) {
-        List<Column> columns = table.columns();
-        boolean[] set = new boolean[columns.size()];
+        boolean[] set = new boolean[table.columns().size()];
         for (int target : targets) {
             set[target] = true;
         }
         ExprCompiler compiler = new ExprCompiler(Scope.EMPTY, params);
-        Eval[] defaults = new Eval[columns.size()];
+        Eval[] defaults = new Eval[set.length];
         for (int i = 0; i < defaults.length; i++) {
-            Column column = columns.get(i);
-            if (set[i]) {
-                continue;
-            }
-            if (column.identity()) {
-                int position = i;
-                defaults[i] = (row, values) -> nextIdentity(table, position);
-            } else if (column.defaultValue() != null) {
-                defaults[i] = ExprCompiler.coerce(compiler.compile(column.defaultValue()), column.type())
-                        .eval();
-            }
+            defaults[i] = set[i] ? null : defaultOf(table, i, compiler);
         }
         return defaults;
+    }
+
+    /** The expression that gives a column its value when a statement gives none, or null if it is then null. */
+    static @Nullable Eval defaultOf(Table table, int position, ExprCompiler compiler) {
+        Column column = table.columns().get(position);
+        if (column.identity()) {
+            return (row, values) -> nextIdentity(table, position);
+        }
+        if (column.defaultValue() != null) {
+            return ExprCompiler.coerce(compiler.compile(column.defaultValue()), column.type())
+                    .eval();
+        }
+        return null;
     }
 
     /** Takes the next identity value, first seeding the counter from the rows already stored. */
