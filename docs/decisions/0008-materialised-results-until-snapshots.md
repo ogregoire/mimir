@@ -1,6 +1,6 @@
 # 8. Results stay materialised until snapshots exist
 
-Status: accepted (2026-12-02), to be revisited in milestone 5
+Status: superseded by ADR 0009 (2026-12-02)
 
 ## Decision
 

@@ -5,6 +5,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * The outcome of a statement: a sequence of rows, an update count, or both.
  *
+ * <p>The rows of a query are computed as they are asked for, from the data as it was when the statement started; an
+ * error in a row is therefore thrown by {@link #next()}. A rollback in the session closes its open results.
+ *
  * <p>Values use Java types: {@code Long} for every integer type, {@code Double} for floating point, {@code BigDecimal}
  * for {@code NUMERIC}, {@code String}, {@code Boolean}, {@code byte[]}, {@code java.time} types for dates and times,
  * and {@code java.util.UUID}.
@@ -38,6 +41,7 @@ public interface Result extends AutoCloseable {
      * Moves to the next row.
      *
      * @return {@code false} when there are no more rows
+     * @throws MimirException if computing the row fails, or with SQLSTATE 24000 if a rollback closed the result
      */
     boolean next();
 
@@ -46,6 +50,7 @@ public interface Result extends AutoCloseable {
      *
      * @param column the column index, from zero
      * @return the value, or null for SQL NULL
+     * @throws MimirException with SQLSTATE 24000 if there is no current row
      */
     @Nullable
     Object get(int column);

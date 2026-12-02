@@ -22,7 +22,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 
 ## Current milestone: 5. Transactions
 
-Plan (design in ADR 0002; details are recorded in ADR 0009 as they land). Steps, in order, one
+Plan (design in ADR 0002; details are recorded in ADR 0010 as they land). Steps, in order, one
 commit each:
 
 1. [x] `tx` core: `TxManager`, `Transaction` (undo log, savepoints, waits), `Snapshot`,
@@ -35,9 +35,9 @@ commit each:
 5. [x] Explicit transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`/`RELEASE`,
    `SET TRANSACTION`, isolation levels, failed state, rollback of open work on close; two-session
    SQL scripts.
-6. [ ] Streaming results (supersedes ADR 0008).
+6. [x] Streaming results (ADR 0009, supersedes ADR 0008).
 7. [ ] Vacuum: dead-version removal, `VACUUM`, automatic trigger, reuse of freed heap space.
-8. [ ] Docs: ADR 0009, `SQL.md`, `ARCHITECTURE.md`.
+8. [ ] Docs: ADR 0010, `SQL.md`, `ARCHITECTURE.md`.
 
 Agreed deviations from PostgreSQL: DDL is not transactional (rejected inside a transaction block);
 READ COMMITTED restarts a statement on a write conflict instead of re-checking the row;
@@ -61,8 +61,8 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 
 ## Known gaps left behind on purpose
 
-- Executor: rows are `Object[]` (ADR 0006) and results are fully materialised until snapshots exist
-  (ADR 0008); sorts, joins and aggregates are in-memory only.
+- Executor: rows are `Object[]` (ADR 0006); sorts, joins and aggregates are in-memory only, and
+  the results of data-changing statements are materialised.
 - Plan cache: only queries keep their plan; DML is compiled at every execution (ADR 0007).
 - Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
   correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not

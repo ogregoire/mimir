@@ -18,6 +18,9 @@ public final class SqlState {
     /** Transactions wait for each other in a cycle; this one was chosen to fail. */
     public static final String DEADLOCK_DETECTED = "40P01";
 
+    /** A result is not positioned on a row, or was closed. */
+    public static final String INVALID_CURSOR_STATE = "24000";
+
     /** The statement cannot run while a transaction is in progress, or after it has begun to work. */
     public static final String ACTIVE_SQL_TRANSACTION = "25001";
 

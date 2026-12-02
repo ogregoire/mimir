@@ -99,8 +99,10 @@ class SqlScriptTest {
             List<String> expected = separator < 0 ? List.of() : lines.subList(separator + 1, lines.size());
             assertThat(query(session, sql, where)).as(where).containsExactlyElementsOf(expected);
         } else if ("error".equals(directive[1])) {
-            try {
-                session.execute(sql).close();
+            try (Result result = session.execute(sql)) {
+                while (result.next()) {
+                    assertThat(result.columnCount()).isPositive();
+                }
                 fail(where + ": expected SQLSTATE " + directive[2] + " but the statement succeeded");
             } catch (MimirException e) {
                 assertThat(e.sqlState()).as(where + ": " + e.getMessage()).isEqualTo(directive[2]);

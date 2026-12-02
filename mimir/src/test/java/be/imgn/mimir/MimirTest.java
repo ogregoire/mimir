@@ -176,6 +176,66 @@ class MimirTest {
     }
 
     @Test
+    void resultsStreamThroughTheirSnapshot() {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect();
+                Session other = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT)").close();
+            session.execute("INSERT INTO t VALUES (1, 10), (2, 20), (3, 30)").close();
+            Result first = session.execute("SELECT id, v FROM t");
+            Result second = session.execute("SELECT id, v FROM t");
+            assertThat(first.next()).isTrue();
+            assertThat(first.get(1)).isEqualTo(10L);
+            assertThat(count(session.execute("UPDATE t SET v = v + 1"))).isEqualTo(3);
+            assertThat(count(other.execute("DELETE FROM t WHERE id = 3"))).isEqualTo(1);
+            assertThat(count(other.execute("INSERT INTO t VALUES (4, 40)"))).isEqualTo(1);
+            assertThat(text(first)).isEqualTo("2\n3\n");
+            assertThat(first.next()).isFalse();
+            assertThat(second.next()).isTrue();
+            assertThat(second.next()).isTrue();
+            assertThat(second.get(1)).isEqualTo(20L);
+            second.close();
+            assertThat(second.next()).isFalse();
+            assertSqlState(() -> second.get(0), "24000");
+            assertThat(text(session.execute("SELECT v FROM t ORDER BY id"))).isEqualTo("11\n21\n40\n");
+        }
+    }
+
+    @Test
+    void rollbacksAndErrorsEndOpenResults() {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY)").close();
+            session.execute("INSERT INTO t VALUES (1), (2), (3)").close();
+            session.execute("BEGIN").close();
+            session.execute("INSERT INTO t VALUES (4)").close();
+            Result kept = session.execute("SELECT id FROM t");
+            session.execute("COMMIT").close();
+            assertThat(text(kept)).isEqualTo("1\n2\n3\n4\n");
+
+            session.execute("BEGIN").close();
+            session.execute("SAVEPOINT s").close();
+            session.execute("INSERT INTO t VALUES (5)").close();
+            Result doomed = session.execute("SELECT id FROM t");
+            assertThat(doomed.next()).isTrue();
+            session.execute("ROLLBACK TO s").close();
+            assertSqlState(doomed::next, "24000");
+            Result failing = session.execute("SELECT 6 / (id - 2) FROM t");
+            assertThat(failing.next()).isTrue();
+            assertSqlState(failing::next, "22012");
+            assertThat(failing.next()).isFalse();
+            assertSqlState(() -> session.execute("SELECT 1"), "25P02");
+            session.execute("ROLLBACK").close();
+            assertThat(text(session.execute("SELECT count(*) FROM t"))).isEqualTo("4\n");
+
+            Session shortLived = database.connect();
+            Result orphan = shortLived.execute("SELECT id FROM t");
+            shortLived.close();
+            assertSqlState(orphan::next, "24000");
+        }
+    }
+
+    @Test
     void closedSessionsAndDatabasesRefuseWork() {
         Database database = Mimir.open(dir);
         Session session = database.connect();

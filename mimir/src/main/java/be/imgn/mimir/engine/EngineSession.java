@@ -15,9 +15,12 @@ import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TupleHeader;
 import be.imgn.mimir.tx.WriteConflict;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import org.jspecify.annotations.Nullable;
 
@@ -46,6 +49,7 @@ final class EngineSession implements Session {
 
     private final Engine engine;
     private final Map<String, Prepared> cache = new LinkedHashMap<>(CACHED_STATEMENTS, LOAD_FACTOR, true);
+    private final Set<StreamingResult> results = new HashSet<>();
     private boolean closed;
     private @Nullable Transaction block;
     private boolean failed;
@@ -76,6 +80,7 @@ final class EngineSession implements Session {
             closed = true;
             cache.clear();
             end(false);
+            revokeResults();
             engine.forget(this);
         }
     }
@@ -88,17 +93,19 @@ final class EngineSession implements Session {
             Statement statement = prepared.statement();
             BiConsumer<EngineSession, Statement> control = CONTROL.get(statement.getClass());
             Transaction transaction = block;
-            Outcome outcome;
+            Result result;
             if (control != null) {
                 control.accept(this, statement);
-                outcome = Outcome.count(0);
+                result = new MaterializedResult(Outcome.count(0));
             } else if (transaction == null) {
-                outcome = engine.autocommit(prepared, values);
+                result = prepared.isQuery()
+                        ? query(prepared, values)
+                        : new MaterializedResult(engine.autocommit(prepared, values));
             } else {
-                outcome = inBlock(transaction, prepared, values);
+                result = inBlock(transaction, prepared, values);
             }
             done = true;
-            return new MaterializedResult(outcome);
+            return result;
         } finally {
             failed |= !done && block != null;
         }
@@ -188,6 +195,7 @@ final class EngineSession implements Session {
             throw new MimirException(
                     SqlState.NO_ACTIVE_SQL_TRANSACTION, "ROLLBACK TO SAVEPOINT can only be used in transaction blocks");
         } else {
+            revokeResults();
             transaction.rollbackTo(savepoint);
             failed = false;
         }
@@ -203,6 +211,7 @@ final class EngineSession implements Session {
             if (commit && !failed) {
                 transaction.commit();
             } else {
+                revokeResults();
                 transaction.rollback();
             }
         } finally {
@@ -220,7 +229,7 @@ final class EngineSession implements Session {
     }
 
     /** Runs a statement of a block. The schema lock is kept from the block's first write to its end. */
-    private Outcome inBlock(Transaction transaction, Prepared prepared, Object[] values) {
+    private Result inBlock(Transaction transaction, Prepared prepared, Object[] values) {
         requireNotFailed();
         if (prepared.definesSchema()) {
             throw new MimirException(
@@ -232,11 +241,65 @@ final class EngineSession implements Session {
         }
         try {
             engine.requireOpen();
-            return statement(transaction, prepared, values);
+            return prepared.isQuery()
+                    ? open(transaction, prepared, values, false)
+                    : new MaterializedResult(statement(transaction, prepared, values));
         } finally {
             if (transaction.xid() == TupleHeader.NONE) {
                 unlock();
             }
+        }
+    }
+
+    /** Runs a query outside a block in a transaction that ends when its result is closed. */
+    private Result query(Prepared prepared, Object[] values) {
+        long shared = engine.lockShared();
+        try {
+            engine.requireOpen();
+            return open(engine.transactions().begin(Isolation.READ_COMMITTED), prepared, values, true);
+        } finally {
+            engine.unlock(shared);
+        }
+    }
+
+    /** Starts a query and returns the result that reads its rows through the snapshot of this command. */
+    private Result open(Transaction transaction, Prepared prepared, Object[] values, boolean own) {
+        Snapshot snapshot = transaction.nextCommand();
+        engine.transactions().pin(snapshot);
+        Runnable release = () -> {
+            engine.transactions().unpin(snapshot);
+            transaction.release(snapshot);
+            if (own) {
+                transaction.commit();
+            }
+        };
+        boolean opened = false;
+        try {
+            StreamingResult result =
+                    new StreamingResult(this, prepared.open(new ExecContext(values, snapshot)), release);
+            results.add(result);
+            opened = true;
+            return result;
+        } finally {
+            if (!opened) {
+                release.run();
+            }
+        }
+    }
+
+    void forget(StreamingResult result) {
+        results.remove(result);
+    }
+
+    /** Called when reading a result failed: an error makes the block fail, as one in a statement does. */
+    void failedReading() {
+        failed |= block != null;
+    }
+
+    /** Closes the results still open: a rollback may remove rows they would read. */
+    private void revokeResults() {
+        for (StreamingResult result : List.copyOf(results)) {
+            result.revoke();
         }
     }
 
