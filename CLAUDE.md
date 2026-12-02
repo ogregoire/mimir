@@ -71,7 +71,8 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 - Conventional Commits 1.0.0. Each commit builds green. Commit per coherent unit.
 - **Push after every commit** (`git push`), never batch several commits before pushing: the owner
   follows progress on GitHub.
-- Update `docs/ROADMAP.md` in the same commit as the work it describes.
+- Update `docs/ROADMAP.md` in the same commit as the work it describes, and `docs/TODO.md` when a gap
+  is closed or found.
 - Record a design choice that could be re-litigated as `docs/decisions/NNNN-title.md`.
 - SQL behaviour follows PostgreSQL unless `docs/SQL.md` says otherwise; SQLSTATE codes follow PostgreSQL's table.
 - A SQL feature is done when its script under `mimir/src/test/resources` passes. Scripts can run several sessions
@@ -81,6 +82,7 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 ## Documentation map
 
 - `docs/ROADMAP.md` — milestones, status, next steps.
+- `docs/TODO.md` — every known gap; remove an item in the commit that closes it, add one when a gap is found.
 - `docs/ARCHITECTURE.md` — layers, SPIs, on-disk formats, invariants.
 - `docs/SQL.md` — supported dialect and deviations from PostgreSQL.
 - `docs/decisions/` — architecture decision records.

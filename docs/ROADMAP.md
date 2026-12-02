@@ -114,42 +114,9 @@ scalar, `IN` and `EXISTS` subqueries, correlated or not (`Subqueries`); `CREATE/
 plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`, format described in
 `SqlScriptTest`).
 
-## Known gaps left behind on purpose
+## Known gaps
 
-- Executor: rows are `Object[]` (ADR 0006); sorts, joins and aggregates are in-memory only, and
-  the results of data-changing statements are materialised.
-- Plan cache: only queries keep their plan; DML is compiled at every execution (ADR 0007).
-- Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
-  correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not
-  shown by `EXPLAIN`. No `ANY`/`ALL`/`SOME`, no row-valued `IN`.
-- Vacuum runs in the session that commits; there is no background worker. Pages with freed
-  space are remembered in memory only, so after a reopen they are reused once the next vacuum has
-  visited them.
-- Foreign keys are rejected (`0A000`). Identity counters are recomputed as `max(column)` after a
-  reopen. DDL is not transactional and cannot run inside a transaction block; dropped tables and indexes do not free their pages.
-- Text ordering is by code point (PostgreSQL `C` collation); no other collations.
-
-- Parser: no `CREATE/DROP SCHEMA`, `CREATE/DROP SEQUENCE`, `ALTER TABLE`, `JOIN ... USING`,
-  `NATURAL JOIN`, `IS [NOT] TRUE/FALSE/DISTINCT FROM`, row constructors, `E''` strings, dollar
-  quoting, three-part names, window functions. Add each with its executor support.
-
-- Storage: B+tree nodes never merge and empty leaves
-  are not freed, so an index on an ever-increasing column grows although vacuum empties its old
-  leaves; dropped objects do not return their pages.
-- Durability: journaling copies and compares a page for every exclusive latch, and logs whole
-  pages after each checkpoint; explicit records are left to milestone 9. Checkpoints and vacuum
-  run in the session that commits, not in the background. A long transaction holds back log
-  truncation; `CREATE INDEX` logs its whole build without a checkpoint. No backup or
-  point-in-time recovery. Crash tests simulate crashes; none kills a real process.
-- Transactions: inserts into a table with unique indexes are serialised by one lock per table;
-  the undo log of a transaction is held in memory; no `SERIALIZABLE`, no `SELECT ... FOR UPDATE`,
-  no lock or statement timeouts (ADR 0010).
-- `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 9.
-
-- JDBC: no scrollable or updatable result sets, callable statements, escape syntax, LOB locators,
-  cancellation or timeouts; no result or parameter metadata before execution; `executeQuery` on a
-  statement without rows fails after running it; closing the last connection closes the
-  database. Not tried against a connection pool or an ORM yet.
+All of them are in `docs/TODO.md`. Remove an item there in the commit that closes it.
 
 ## Open questions for the user
 
