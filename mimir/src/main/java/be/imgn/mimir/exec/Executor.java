@@ -5,8 +5,10 @@ import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.catalog.Catalog;
+import be.imgn.mimir.catalog.Column;
 import be.imgn.mimir.catalog.Index;
 import be.imgn.mimir.catalog.Table;
+import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.sql.ast.Statement;
@@ -17,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import org.jspecify.annotations.Nullable;
 
 /** Executes parsed statements against a catalog. Callers serialise writers. */
 public final class Executor {
@@ -120,6 +123,54 @@ public final class Executor {
      */
     public Prepared prepare(Statement statement, String sql, int parameterCount) {
         return new Prepared(this, catalog, statement, sql, parameterCount);
+    }
+
+    /**
+     * Prepares a statement that, if it is an {@code INSERT} without a {@code RETURNING} clause, returns columns of the
+     * rows it inserts.
+     *
+     * @param statement the parsed statement
+     * @param sql the text it was parsed from
+     * @param parameterCount the number of parameters the text uses
+     * @param returning the columns to return, compared without regard to case; if empty, the identity columns
+     * @return the prepared statement, for use by one session
+     */
+    public Prepared prepare(Statement statement, String sql, int parameterCount, List<String> returning) {
+        Statement changed = statement;
+        if (statement instanceof Statement.Insert insert && insert.returning().isEmpty()) {
+            Table table = catalog.table(Catalog.localName(insert.table()));
+            List<Query.SelectItem> items = new ArrayList<>();
+            for (String name : returning.isEmpty() ? identityColumns(table) : returning) {
+                items.add(new Query.Output(new Expr.Column(null, columnName(table, name)), null));
+            }
+            changed = new Statement.Insert(
+                    insert.table(), insert.columns(), insert.source(), insert.onConflict(), items, insert.position());
+        }
+        return new Prepared(this, catalog, changed, sql, parameterCount);
+    }
+
+    private static List<String> identityColumns(@Nullable Table table) {
+        List<String> names = new ArrayList<>();
+        if (table != null) {
+            for (Column column : table.columns()) {
+                if (column.identity()) {
+                    names.add(column.name());
+                }
+            }
+        }
+        return names;
+    }
+
+    /** Returns the column of the table that a name means when case is ignored, or the name itself if none does. */
+    private static String columnName(@Nullable Table table, String name) {
+        if (table != null) {
+            for (Column column : table.columns()) {
+                if (column.name().equalsIgnoreCase(name)) {
+                    return column.name();
+                }
+            }
+        }
+        return name;
     }
 
     static void requireParameters(int used, Object[] params) {

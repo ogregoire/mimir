@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
@@ -38,12 +39,13 @@ public final class Values {
     /**
      * Converts a value supplied from outside, such as a statement parameter, to the runtime representation.
      *
-     * @param value any supported Java value, or null
+     * @param value any supported Java value, or null; an {@code OffsetDateTime} is kept as it is until it is cast,
+     *     because whether its local time or its instant is meant depends on the type it is used as
      * @return the normalised value
      * @throws IllegalArgumentException if the class of the value is not supported
      */
     public static @Nullable Object normalize(@Nullable Object value) {
-        if (value == null || KINDS.containsKey(value.getClass()) || value instanceof UUID) {
+        if (value == null || isRuntimeValue(value)) {
             return value;
         }
         if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
@@ -59,6 +61,10 @@ public final class Values {
                 "unsupported parameter type " + value.getClass().getName());
     }
 
+    private static boolean isRuntimeValue(Object value) {
+        return KINDS.containsKey(value.getClass()) || value instanceof UUID || value instanceof OffsetDateTime;
+    }
+
     /**
      * Returns the type family a runtime value belongs to.
      *
@@ -66,6 +72,9 @@ public final class Values {
      * @return its kind; integers report {@code BIGINT} and floats {@code DOUBLE}
      */
     public static TypeKind kindOf(Object value) {
+        if (value instanceof OffsetDateTime) {
+            return TypeKind.TIMESTAMPTZ;
+        }
         TypeKind kind = KINDS.get(value.getClass());
         return kind == null ? TypeKind.UUID : kind;
     }

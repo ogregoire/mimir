@@ -2,11 +2,13 @@ package be.imgn.mimir.exec;
 
 import be.imgn.mimir.DataType;
 import be.imgn.mimir.MimirException;
+import be.imgn.mimir.StatementKind;
 import be.imgn.mimir.catalog.Catalog;
 import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.sql.ast.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -17,6 +19,14 @@ import org.jspecify.annotations.Nullable;
  * its execution, so a prepared statement serves one execution at a time: it belongs to one session.
  */
 public final class Prepared {
+
+    private static final Map<Class<? extends Statement>, StatementKind> KINDS = Map.of(
+            Statement.Insert.class, StatementKind.ROWS,
+            Statement.Update.class, StatementKind.ROWS,
+            Statement.Delete.class, StatementKind.ROWS,
+            Statement.Truncate.class, StatementKind.ROWS,
+            Statement.Vacuum.class, StatementKind.UTILITY,
+            Statement.Explain.class, StatementKind.UTILITY);
 
     private final Executor executor;
     private final Catalog catalog;
@@ -67,6 +77,22 @@ public final class Prepared {
      */
     public boolean definesSchema() {
         return Executor.definesSchema(statement);
+    }
+
+    /**
+     * Tells what the statement does.
+     *
+     * @return the kind of the statement
+     */
+    public StatementKind kind() {
+        if (statement instanceof Query) {
+            return StatementKind.QUERY;
+        }
+        if (Executor.definesSchema(statement)) {
+            return StatementKind.DEFINITION;
+        }
+        StatementKind kind = KINDS.get(statement.getClass());
+        return kind == null ? StatementKind.TRANSACTION : kind;
     }
 
     /**

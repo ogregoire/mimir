@@ -17,6 +17,13 @@ public interface PreparedQuery extends AutoCloseable {
     int parameterCount();
 
     /**
+     * Tells what the statement does.
+     *
+     * @return the kind of the statement
+     */
+    StatementKind kind();
+
+    /**
      * Executes the statement.
      *
      * @param parameters the parameter values, in order

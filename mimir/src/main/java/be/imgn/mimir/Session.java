@@ -1,5 +1,6 @@
 package be.imgn.mimir;
 
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -28,6 +29,18 @@ public interface Session extends AutoCloseable {
      * @throws MimirException if the statement is not valid SQL
      */
     PreparedQuery prepare(String sql);
+
+    /**
+     * Prepares one SQL statement and, if it is an {@code INSERT} without a {@code RETURNING} clause, makes it return
+     * columns of the rows it inserts, as that clause would. Other statements are prepared unchanged.
+     *
+     * @param sql the statement
+     * @param returning the names of the columns to return, compared without regard to case; if empty, the identity
+     *     columns of the table
+     * @return the prepared statement, to be closed by the caller
+     * @throws MimirException if the statement is not valid SQL
+     */
+    PreparedQuery prepare(String sql, List<String> returning);
 
     /** Ends the session. */
     @Override

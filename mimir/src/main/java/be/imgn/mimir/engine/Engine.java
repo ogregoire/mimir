@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -221,6 +222,13 @@ public final class Engine implements Database {
         requireOpen();
         SqlParser.Parsed parsed = SqlParser.parseOne(sql);
         return executor.prepare(parsed.statement(), sql, parsed.parameterCount());
+    }
+
+    /** Parses a statement that returns columns of the rows it inserts, and readies it for one session. */
+    Prepared prepare(String sql, List<String> returning) {
+        requireOpen();
+        SqlParser.Parsed parsed = SqlParser.parseOne(sql);
+        return executor.prepare(parsed.statement(), sql, parsed.parameterCount(), returning);
     }
 
     /** Converts parameters supplied by the client to the runtime representation. */

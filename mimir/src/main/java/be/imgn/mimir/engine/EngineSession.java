@@ -5,6 +5,7 @@ import be.imgn.mimir.PreparedQuery;
 import be.imgn.mimir.Result;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
+import be.imgn.mimir.StatementKind;
 import be.imgn.mimir.exec.ExecContext;
 import be.imgn.mimir.exec.Outcome;
 import be.imgn.mimir.exec.Prepared;
@@ -72,6 +73,19 @@ final class EngineSession implements Session {
     @Override
     public synchronized PreparedQuery prepare(String sql) {
         return new Handle(prepared(sql));
+    }
+
+    @Override
+    public synchronized PreparedQuery prepare(String sql, List<String> returning) {
+        requireOpen();
+        boolean parsed = false;
+        try {
+            Handle handle = new Handle(engine.prepare(sql, returning));
+            parsed = true;
+            return handle;
+        } finally {
+            failed |= !parsed && block != null;
+        }
     }
 
     @Override
@@ -343,6 +357,11 @@ final class EngineSession implements Session {
         @Override
         public int parameterCount() {
             return prepared.parameterCount();
+        }
+
+        @Override
+        public StatementKind kind() {
+            return prepared.kind();
         }
 
         @Override

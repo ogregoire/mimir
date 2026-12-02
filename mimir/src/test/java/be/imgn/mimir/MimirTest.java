@@ -7,6 +7,9 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.jspecify.annotations.Nullable;
@@ -309,6 +312,77 @@ class MimirTest {
         try (Database database = Mimir.open(dir);
                 Session session = database.connect()) {
             assertThat(text(session.execute("SELECT count(*) FROM t"))).isEqualTo("0\n");
+        }
+    }
+
+    @Test
+    void statementsTellTheirKindAndInsertsCanReturnKeys() {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id BIGSERIAL PRIMARY KEY, name TEXT, at TIMESTAMP, moment TIMESTAMPTZ)")
+                    .close();
+            assertThat(session.prepare("SELECT 1").kind()).isEqualTo(StatementKind.QUERY);
+            assertThat(session.prepare("UPDATE t SET name = 'x'").kind()).isEqualTo(StatementKind.ROWS);
+            assertThat(session.prepare("TRUNCATE t").kind()).isEqualTo(StatementKind.ROWS);
+            assertThat(session.prepare("CREATE INDEX i ON t (name)").kind()).isEqualTo(StatementKind.DEFINITION);
+            assertThat(session.prepare("VACUUM").kind()).isEqualTo(StatementKind.UTILITY);
+            assertThat(session.prepare("EXPLAIN SELECT 1").kind()).isEqualTo(StatementKind.UTILITY);
+            assertThat(session.prepare("ROLLBACK TO s").kind()).isEqualTo(StatementKind.TRANSACTION);
+            assertThat(session.prepare("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                            .kind())
+                    .isEqualTo(StatementKind.TRANSACTION);
+
+            PreparedQuery keys = session.prepare("INSERT INTO t (name) VALUES (?), (?)", List.of());
+            assertThat(keys.kind()).isEqualTo(StatementKind.ROWS);
+            try (Result result = keys.execute("a", "b")) {
+                assertThat(result.updateCount()).isEqualTo(2);
+                assertThat(result.columnCount()).isEqualTo(1);
+                assertThat(result.columnName(0)).isEqualTo("id");
+                assertThat(text(result)).isEqualTo("1\n2\n");
+            }
+            PreparedQuery named = session.prepare("INSERT INTO t (name) VALUES ('c')", List.of("NAME", "Id"));
+            try (Result result = named.execute()) {
+                assertThat(result.columnName(0)).isEqualTo("name");
+                assertThat(result.next()).isTrue();
+                assertThat(result.get(1)).isEqualTo(3L);
+            }
+            assertThat(text(session.prepare("INSERT INTO t (name) VALUES ('d') RETURNING name", List.of("id"))
+                            .execute()))
+                    .isEqualTo("d\n");
+            assertThat(text(session.prepare("SELECT count(*) FROM t", List.of("id"))
+                            .execute()))
+                    .isEqualTo("4\n");
+            assertSqlState(
+                    () -> session.prepare("INSERT INTO t (name) VALUES ('e')", List.of("nope"))
+                            .execute(),
+                    "42703");
+
+            OffsetDateTime given = OffsetDateTime.of(2026, 12, 2, 10, 30, 0, 0, ZoneOffset.ofHours(5));
+            session.execute("UPDATE t SET at = ?, moment = ? WHERE id = 1", given, given)
+                    .close();
+            try (Result result =
+                    session.execute("SELECT at, moment FROM t WHERE at = ? AND moment = ?", given, given)) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.get(0)).isEqualTo(given.toLocalDateTime());
+                assertThat(result.get(1)).isEqualTo(given.toInstant());
+            }
+        }
+    }
+
+    @Test
+    void aResultOutlivesTheTableItReads() {
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect();
+                Session other = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY)").close();
+            session.execute("INSERT INTO t VALUES (1), (2), (3)").close();
+            Result open = session.execute("SELECT id FROM t WHERE id > 0");
+            assertThat(open.next()).isTrue();
+            other.execute("DROP TABLE t").close();
+            other.execute("CREATE TABLE t (name TEXT)").close();
+            other.execute("INSERT INTO t VALUES ('x')").close();
+            assertThat(text(open)).isEqualTo("2\n3\n");
+            assertThat(text(session.execute("SELECT name FROM t"))).isEqualTo("x\n");
         }
     }
 

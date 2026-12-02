@@ -49,6 +49,7 @@ public final class Casts {
     private static final Set<String> FALSE_WORDS = Set.of("f", "false", "n", "no", "off", "0");
 
     private static final Map<TypeKind, Map<TypeKind, UnaryOperator<Object>>> CONVERTERS = new EnumMap<>(TypeKind.class);
+    private static final Set<TypeKind> LOCAL_TIME_TYPES = Set.of(TypeKind.TIMESTAMP, TypeKind.DATE, TypeKind.TIME);
     private static final Map<TypeKind, BiFunction<Object, DataType, Object>> CONSTRAINTS =
             new EnumMap<>(TypeKind.class);
     private static final Map<TypeKind, TypeKind> PHYSICAL = new EnumMap<>(TypeKind.class);
@@ -135,19 +136,28 @@ public final class Casts {
      * @throws MimirException if the value cannot be converted or violates the target's constraints
      */
     public static Object cast(Object value, DataType to) {
-        TypeKind from = Values.kindOf(value);
+        Object given = value instanceof OffsetDateTime moment ? resolve(moment, to.kind()) : value;
+        TypeKind from = Values.kindOf(given);
         TypeKind target = physical(to.kind());
-        Object converted = value;
+        Object converted = given;
         if (from != target) {
             Map<TypeKind, UnaryOperator<Object>> targets = CONVERTERS.get(from);
             UnaryOperator<Object> converter = targets == null ? null : targets.get(target);
             if (converter == null) {
                 throw new MimirException(SqlState.CANNOT_COERCE, "cannot cast type " + from + " to " + to.kind());
             }
-            converted = converter.apply(value);
+            converted = converter.apply(given);
         }
         BiFunction<Object, DataType, Object> constraint = CONSTRAINTS.get(to.kind());
         return constraint == null ? converted : constraint.apply(converted, to);
+    }
+
+    /**
+     * Turns a date-time with an offset, as a client may pass for a parameter, into a runtime value: its instant when it
+     * is used as {@code TIMESTAMPTZ} or as text, its local date-time for the types without a time zone.
+     */
+    private static Object resolve(OffsetDateTime moment, TypeKind target) {
+        return LOCAL_TIME_TYPES.contains(target) ? moment.toLocalDateTime() : moment.toInstant();
     }
 
     /**
