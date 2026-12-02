@@ -373,6 +373,75 @@ class CrashRecoveryTest {
     }
 
     @Test
+    void aCascadeCutShortByACrashIsUndoneWhole() throws IOException {
+        random.setSeed(29);
+        for (int round = 0; round < 4; round++) {
+            Path home = temp.resolve("cascade" + round);
+            FaultyPageStore[] store = new FaultyPageStore[1];
+            Engine engine = open(home, store);
+            Session session = engine.connect();
+            session.execute("CREATE TABLE team (id INT PRIMARY KEY)").close();
+            session.execute("CREATE TABLE member (id INT PRIMARY KEY, team INT NOT NULL"
+                            + " REFERENCES team ON DELETE CASCADE ON UPDATE CASCADE, pad TEXT)")
+                    .close();
+            session.execute("CREATE TABLE task (id INT PRIMARY KEY, member INT REFERENCES member ON DELETE SET NULL)")
+                    .close();
+            session.execute("CREATE INDEX member_team ON member (team)").close();
+            session.execute("BEGIN").close();
+            for (int i = 0; i < 1500; i++) {
+                session.execute("INSERT INTO team VALUES (?) ON CONFLICT DO NOTHING", i % 30)
+                        .close();
+                session.execute("INSERT INTO member VALUES (?, ?, ?)", i, i % 30, "x".repeat(40))
+                        .close();
+                session.execute("INSERT INTO task VALUES (?, ?), (?, ?)", 2 * i, i, 2 * i + 1, i)
+                        .close();
+            }
+            session.execute("COMMIT").close();
+            int steps = 3 + random.nextInt(12);
+            for (int step = 0; step < steps; step++) {
+                int team = random.nextInt(30);
+                String change = random.nextBoolean() ? "DELETE FROM team" : "UPDATE team SET id = id + 100";
+                session.execute(change + " WHERE id = ?", team).close();
+            }
+            String before = references(session);
+            session.execute("BEGIN").close();
+            session.execute("UPDATE team SET id = id + 1000 WHERE id % 2 = 0").close();
+            session.execute("DELETE FROM team WHERE id % 3 = 0").close();
+            assertThat(references(session)).isNotEqualTo(before);
+            Path copy = temp.resolve("cascade-copy" + round);
+            crash(engine, store[0], home, copy);
+            engine.abandon();
+            try (Database database = Mimir.open(copy);
+                    Session recovered = database.connect()) {
+                assertThat(references(recovered)).as("round %d", round).isEqualTo(before);
+                recovered.execute("DELETE FROM team WHERE id % 2 = 1").close();
+                assertThat(references(recovered))
+                        .as("round %d, after more work", round)
+                        .contains("orphans=0|0");
+                recovered.execute("VACUUM").close();
+                assertThat(references(recovered))
+                        .as("round %d, after vacuum", round)
+                        .contains("orphans=0|0");
+            }
+        }
+    }
+
+    /** The sizes and contents of the tables of the cascade test, and how many rows reference nothing. */
+    private static String references(Session session) {
+        return "team=" + rows(session, "SELECT count(*), coalesce(sum(id), 0) FROM team")
+                + " member=" + rows(session, "SELECT count(*), coalesce(sum(team), 0) FROM member")
+                + " task=" + rows(session, "SELECT count(*), count(member) FROM task")
+                + " orphans="
+                + rows(
+                                session,
+                                "SELECT (SELECT count(*) FROM member m WHERE NOT EXISTS"
+                                        + " (SELECT 1 FROM team t WHERE t.id = m.team)),"
+                                        + " (SELECT count(*) FROM task k WHERE k.member IS NOT NULL AND NOT EXISTS"
+                                        + " (SELECT 1 FROM member m WHERE m.id = k.member))")
+                        .get(0);
+    }
+
+    @Test
     void unfinishedWorkIsUndoneEvenIfRecoveryItselfCrashes() throws IOException {
         random.setSeed(13);
         Path home = temp.resolve("first");

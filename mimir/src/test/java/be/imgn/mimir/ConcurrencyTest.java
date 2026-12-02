@@ -20,6 +20,9 @@ import org.junit.jupiter.api.io.TempDir;
 class ConcurrencyTest {
 
     private static final int THREADS = 8;
+    private static final int KEYS = 12;
+    private static final String ORPHANS = "SELECT count(*) FROM child c WHERE c.parent IS NOT NULL"
+            + " AND NOT EXISTS (SELECT 1 FROM parent p WHERE p.id = c.parent)";
     private static final DatabaseOptions RELAXED = DatabaseOptions.defaults().durability(Durability.RELAXED);
 
     @TempDir
@@ -285,6 +288,107 @@ class ConcurrencyTest {
             holder.execute("ROLLBACK").close();
             assertThat(insert.get(60, TimeUnit.SECONDS)).isEqualTo("ok");
             assertThat(scalar(holder, "SELECT v FROM t WHERE id = 3")).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aReferencingRowNeverOutlivesTheRowItReferences() throws Exception {
+        String[] actions = {"", " ON DELETE CASCADE ON UPDATE CASCADE", " ON DELETE SET NULL ON UPDATE SET NULL"};
+        String[] levels = {"READ COMMITTED", "REPEATABLE READ"};
+        for (int run = 0; run < actions.length * levels.length; run++) {
+            String action = actions[run % actions.length];
+            String level = levels[run % levels.length];
+            try (Database database = Mimir.open(dir.resolve("references-" + run), RELAXED);
+                    Session session = database.connect()) {
+                session.execute("CREATE TABLE parent (id INT PRIMARY KEY)").close();
+                session.execute("CREATE TABLE child (id INT PRIMARY KEY, parent INT REFERENCES parent" + action + ")")
+                        .close();
+                session.execute("CREATE INDEX child_parent ON child (parent)").close();
+                AtomicInteger next = new AtomicInteger();
+                List<Integer> stored = onAllThreads(database, (worker, thread) -> churn(worker, thread, level, next));
+                String where = action + " under " + level;
+                assertThat(stored.stream().mapToInt(Integer::intValue).sum())
+                        .as("referencing rows stored with%s", where)
+                        .isPositive();
+                assertThat(scalar(session, ORPHANS))
+                        .as("referencing rows without their referenced row with%s", where)
+                        .isZero();
+            }
+        }
+    }
+
+    /** Changes referenced rows on some threads and referencing rows on the others; counts the latter stored. */
+    private static int churn(Session session, int thread, String level, AtomicInteger next) {
+        int stored = 0;
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        for (int round = 0; round < 250; round++) {
+            String sql = thread % 3 == 0 ? referencedChange(random) : referencingChange(random, next);
+            session.execute("BEGIN ISOLATION LEVEL " + level).close();
+            String result = outcome(session, sql);
+            if ("ok".equals(result) && random.nextBoolean()) {
+                result = outcome(session, "SELECT count(*) FROM child WHERE parent = " + random.nextInt(KEYS));
+            }
+            boolean commit = "ok".equals(result) && random.nextInt(8) > 0;
+            session.execute(commit ? "COMMIT" : "ROLLBACK").close();
+            assertThat(result).isIn("ok", "23503", "23505", "40001", "40P01");
+            stored += commit && sql.startsWith("INSERT INTO child") ? 1 : 0;
+            if (round % 10 == 0) {
+                assertThat(scalar(session, ORPHANS))
+                        .as("referencing rows without their referenced row")
+                        .isZero();
+            }
+        }
+        return stored;
+    }
+
+    private static String referencedChange(ThreadLocalRandom random) {
+        int key = random.nextInt(KEYS);
+        List<String> changes = List.of(
+                "DELETE FROM parent WHERE id = " + key,
+                "UPDATE parent SET id = id + " + KEYS + " WHERE id = " + key,
+                "UPDATE parent SET id = id - " + KEYS + " WHERE id = " + (key + KEYS),
+                "INSERT INTO parent VALUES (" + key + ") ON CONFLICT DO NOTHING");
+        return changes.get(random.nextInt(changes.size()));
+    }
+
+    private static String referencingChange(ThreadLocalRandom random, AtomicInteger next) {
+        int key = random.nextInt(KEYS);
+        return random.nextInt(4) == 0
+                ? "UPDATE child SET parent = " + key + " WHERE id = " + random.nextInt(next.get() + 1)
+                : "INSERT INTO child VALUES (" + next.incrementAndGet() + ", " + key + ")";
+    }
+
+    @Test
+    void aForeignKeyCheckWaitsForTheTransactionThatDecidesIt() throws Exception {
+        try (Database database = Mimir.open(dir, RELAXED);
+                Session holder = database.connect();
+                Session waiter = database.connect();
+                ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            holder.execute("CREATE TABLE parent (id INT PRIMARY KEY, v INT)").close();
+            holder.execute("CREATE TABLE child (id INT PRIMARY KEY, parent INT REFERENCES parent)")
+                    .close();
+            holder.execute("INSERT INTO parent VALUES (1, 0), (2, 0), (3, 0)").close();
+
+            holder.execute("BEGIN").close();
+            assertThat(count(holder, "DELETE FROM parent WHERE id = 1")).isEqualTo(1);
+            Future<String> orphan = pool.submit(() -> outcome(waiter, "INSERT INTO child VALUES (10, 1)"));
+            assertThat(orphan).as("waits for the delete").isNotDone();
+            holder.execute("COMMIT").close();
+            assertThat(orphan.get(60, TimeUnit.SECONDS)).isEqualTo("23503");
+
+            holder.execute("BEGIN").close();
+            assertThat(count(holder, "DELETE FROM parent WHERE id = 2")).isEqualTo(1);
+            Future<String> kept = pool.submit(() -> outcome(waiter, "INSERT INTO child VALUES (20, 2)"));
+            holder.execute("ROLLBACK").close();
+            assertThat(kept.get(60, TimeUnit.SECONDS)).isEqualTo("ok");
+
+            holder.execute("BEGIN").close();
+            holder.execute("INSERT INTO child VALUES (30, 3)").close();
+            Future<String> delete = pool.submit(() -> outcome(waiter, "DELETE FROM parent WHERE id = 3"));
+            holder.execute("COMMIT").close();
+            assertThat(delete.get(60, TimeUnit.SECONDS)).isEqualTo("23503");
+            assertThat(scalar(holder, "SELECT count(*) FROM parent")).isEqualTo(2);
+            assertThat(scalar(holder, "SELECT count(*) FROM child")).isEqualTo(2);
         }
     }
 

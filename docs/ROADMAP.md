@@ -33,7 +33,7 @@ Taken ahead of milestone 9 at the owner's request (first item of `docs/TODO.md`)
   checks on both sides with `NO ACTION` and `RESTRICT`, rules for `DROP TABLE`, `DROP INDEX`
   and `TRUNCATE`. Script `15_foreign_keys.test`.
 - [x] `CASCADE`, `SET NULL`, `SET DEFAULT` for `ON DELETE` and `ON UPDATE`.
-- [ ] Concurrency and crash-recovery tests.
+- [x] Concurrency and crash-recovery tests (`ConcurrencyTest`, `CrashRecoveryTest`).
 - [ ] `mimir_catalog.foreign_keys`, JDBC metadata, documents and ADR 0014.
 
 ## Next milestone: 9. Performance pass
