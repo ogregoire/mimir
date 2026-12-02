@@ -35,7 +35,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
    `mimir_catalog.index_columns`.
 4. [ ] Driver core: URL and properties, shared databases per directory, `MimirDataSource`,
    connections (autocommit, transactions, savepoints), exception mapping.
-5. [ ] Value conversions between engine and JDBC types.
+5. [x] Value conversions between engine and JDBC types.
 6. [ ] Statements and result sets.
 7. [ ] Prepared statements: parameters, batches, generated keys.
 8. [ ] Database metadata.
