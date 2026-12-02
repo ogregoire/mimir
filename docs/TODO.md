@@ -8,6 +8,12 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
 
 ## Data integrity and schema
 
+- [ ] **Foreign keys, what is left** (ADR 0014): no deferrable constraints, no `MATCH FULL`; no
+  `ALTER TABLE ADD/DROP CONSTRAINT`, so two tables cannot reference each other and a constraint
+  lives as long as its table; no `DROP TABLE ... CASCADE`; no index is created or suggested for
+  the referencing columns, without which removing a referenced row reads the whole referencing
+  table; no `information_schema` views of constraints (`table_constraints`,
+  `referential_constraints`, `key_column_usage`).
 - [ ] **`ALTER TABLE`.** Nothing of it: no adding or dropping columns or constraints, no renaming.
   A schema can only change by creating a new table and copying.
 - [ ] **Transactional DDL.** `CREATE` and `DROP` cannot run inside a transaction block (`0A000`),
@@ -36,6 +42,8 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
 - [ ] **Undo log in memory.** A transaction that changes many rows can exhaust the heap.
 - [ ] **`READ COMMITTED` restarts the whole statement** when it meets a row committed after it
   began (PostgreSQL re-checks the one row); after 1000 restarts it fails with `40001`.
+- [ ] **Storing a referencing row waits for an open transaction that updates the referenced
+  row**, even outside the key: there are no key-share locks (ADR 0014).
 - [ ] **A long transaction** holds back vacuum (dead versions pile up, reads slow down) and log
   truncation (the log grows without bound). Nothing warns about it or ends it.
 - [ ] `BEGIN` inside a block and `COMMIT`/`ROLLBACK` outside one do nothing, without a warning.

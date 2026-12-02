@@ -6,6 +6,7 @@ import be.imgn.mimir.SqlState;
 import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.catalog.Catalog;
 import be.imgn.mimir.catalog.Column;
+import be.imgn.mimir.catalog.ForeignKey;
 import be.imgn.mimir.catalog.Index;
 import be.imgn.mimir.catalog.Table;
 import be.imgn.mimir.sql.ast.QualifiedName;
@@ -15,13 +16,14 @@ import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The read-only tables that describe the schema: {@code information_schema.tables}, {@code information_schema.columns}
- * and {@code mimir_catalog.index_columns}.
+ * The read-only tables that describe the schema: {@code information_schema.tables}, {@code information_schema.columns},
+ * {@code mimir_catalog.index_columns} and {@code mimir_catalog.foreign_keys}.
  *
  * <p>Their rows are computed from the catalog when a statement starts reading them, while it holds the schema lock.
  */
@@ -68,7 +70,21 @@ final class SystemTables {
                             "column_name",
                             "is_descending"),
                     List.of(TEXT, TEXT, BOOLEAN, BOOLEAN, INTEGER, TEXT, BOOLEAN),
-                    SystemTables::indexColumns));
+                    SystemTables::indexColumns),
+            "mimir_catalog.foreign_keys",
+            new Definition(
+                    List.of(
+                            "constraint_name",
+                            "table_name",
+                            "column_name",
+                            "ordinal_position",
+                            "referenced_table_name",
+                            "referenced_column_name",
+                            "referenced_index_name",
+                            "update_rule",
+                            "delete_rule"),
+                    List.of(TEXT, TEXT, TEXT, INTEGER, TEXT, TEXT, TEXT, TEXT, TEXT),
+                    SystemTables::foreignKeys));
 
     static {
         TYPE_NAMES.put(TypeKind.BOOLEAN, "boolean");
@@ -174,6 +190,31 @@ final class SystemTables {
                         (long) i + 1,
                         table.columns().get(index.column(i)).name(),
                         index.descending(i)
+                    });
+                }
+            }
+        }
+        return rows;
+    }
+
+    private static List<Object[]> foreignKeys(Catalog catalog) {
+        List<Object[]> rows = new ArrayList<>();
+        for (Table table : sorted(catalog)) {
+            List<ForeignKey> keys = new ArrayList<>(table.foreignKeys());
+            keys.sort(Comparator.comparing(ForeignKey::name));
+            for (ForeignKey key : keys) {
+                Table referenced = Objects.requireNonNull(catalog.table(key.referencedTable()));
+                for (int i = 0; i < key.width(); i++) {
+                    rows.add(new Object[] {
+                        key.name(),
+                        table.name(),
+                        table.columns().get(key.column(i)).name(),
+                        (long) i + 1,
+                        referenced.name(),
+                        referenced.columns().get(key.referencedColumn(i)).name(),
+                        key.referencedIndex(),
+                        key.onUpdate().sql(),
+                        key.onDelete().sql()
                     });
                 }
             }

@@ -99,6 +99,24 @@ SELECT column_default FROM information_schema.columns WHERE column_default IS NO
 0.5 + 0.5
 'n/a'
 
+statement ok
+CREATE TABLE visit (id INT PRIMARY KEY, who INT REFERENCES person ON DELETE CASCADE, x INT, y INT, CONSTRAINT visit_place FOREIGN KEY (y, x) REFERENCES edge (b, a) ON UPDATE SET NULL)
+
+query
+SELECT constraint_name, table_name, column_name, ordinal_position, referenced_table_name, referenced_column_name, referenced_index_name, update_rule, delete_rule FROM mimir_catalog.foreign_keys ORDER BY constraint_name, ordinal_position
+----
+visit_place|visit|y|1|edge|b|edge_pkey|SET NULL|NO ACTION
+visit_place|visit|x|2|edge|a|edge_pkey|SET NULL|NO ACTION
+visit_who_fkey|visit|who|1|person|id|person_pkey|NO ACTION|CASCADE
+
+statement ok
+DROP TABLE visit
+
+query
+SELECT count(*) FROM mimir_catalog.foreign_keys
+----
+0
+
 # They are read-only and their schemas hold nothing else.
 
 statement error 3F000

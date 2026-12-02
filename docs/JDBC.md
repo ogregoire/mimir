@@ -87,8 +87,10 @@ its wall-clock reading in a `TIMESTAMP` column and as its instant in a `TIMESTAM
 ## Metadata
 
 `DatabaseMetaData` lists tables, columns, primary keys, indexes, schemas (one: `public`),
-catalogs (one: `mimir`), table types and types. Foreign keys, procedures, functions, privileges
-and user-defined types list as empty. `ResultSetMetaData` reports labels and types; nullability
+catalogs (one: `mimir`), table types and types, and foreign keys (`getImportedKeys`,
+`getExportedKeys`, `getCrossReference`, with the JDBC rule codes; never deferrable; `KEY_SEQ`
+follows the referenced key). Procedures, functions, privileges and user-defined types list as
+empty. `ResultSetMetaData` reports labels and types; nullability
 is unknown and table names are empty. `ParameterMetaData` reports the number of parameters only.
 `PreparedStatement.getMetaData()` returns null before the statement is executed.
 

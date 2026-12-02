@@ -1,6 +1,7 @@
 package be.imgn.mimir.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -8,6 +9,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -135,6 +137,51 @@ class MetaDataTest {
                     .isEmpty();
             assertThat(rows(meta.getTablePrivileges(null, null, null), "GRANTEE"))
                     .isEmpty();
+        }
+    }
+
+    @Test
+    void describesForeignKeys() throws SQLException {
+        String url = "jdbc:mimir:file:" + dir.resolve("keys");
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE person (id BIGSERIAL PRIMARY KEY, name TEXT)");
+            statement.execute("CREATE TABLE edge (a INT, b INT, PRIMARY KEY (b, a))");
+            statement.execute("CREATE TABLE visit (id INT PRIMARY KEY, who BIGINT REFERENCES person ON DELETE CASCADE,"
+                    + " x INT, y INT, CONSTRAINT visit_place FOREIGN KEY (x, y) REFERENCES edge (a, b)"
+                    + " ON UPDATE SET NULL ON DELETE RESTRICT)");
+            DatabaseMetaData meta = connection.getMetaData();
+            String[] key = {
+                "PKTABLE_NAME",
+                "PKCOLUMN_NAME",
+                "FKTABLE_NAME",
+                "FKCOLUMN_NAME",
+                "KEY_SEQ",
+                "UPDATE_RULE",
+                "DELETE_RULE",
+                "FK_NAME",
+                "PK_NAME",
+                "DEFERRABILITY"
+            };
+            String who = "person|id|visit|who|1|" + DatabaseMetaData.importedKeyNoAction + "|"
+                    + DatabaseMetaData.importedKeyCascade + "|visit_who_fkey|person_pkey|"
+                    + DatabaseMetaData.importedKeyNotDeferrable;
+            String place = "|" + DatabaseMetaData.importedKeySetNull + "|" + DatabaseMetaData.importedKeyRestrict
+                    + "|visit_place|edge_pkey|" + DatabaseMetaData.importedKeyNotDeferrable;
+            assertThat(rows(meta.getImportedKeys(null, null, "visit"), key))
+                    .containsExactly("edge|b|visit|y|1" + place, "edge|a|visit|x|2" + place, who);
+            assertThat(rows(meta.getExportedKeys("mimir", "public", "person"), key))
+                    .containsExactly(who);
+            assertThat(rows(meta.getCrossReference(null, null, "edge", null, null, "visit"), key))
+                    .hasSize(2);
+            assertThat(rows(meta.getCrossReference(null, null, "person", null, null, "edge"), key))
+                    .isEmpty();
+            assertThat(rows(meta.getImportedKeys(null, "elsewhere", "visit"), key))
+                    .isEmpty();
+            assertThat(meta.supportsIntegrityEnhancementFacility()).isTrue();
+            assertThatThrownBy(() -> statement.execute("INSERT INTO visit VALUES (1, 7, NULL, NULL)"))
+                    .isInstanceOf(SQLIntegrityConstraintViolationException.class)
+                    .hasFieldOrPropertyWithValue("SQLState", "23503");
         }
     }
 }

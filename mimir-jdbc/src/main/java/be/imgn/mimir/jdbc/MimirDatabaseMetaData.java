@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.function.Function;
@@ -220,13 +221,13 @@ final class MimirDatabaseMetaData extends MetaDataDefaults {
     @Override
     public ResultSet getImportedKeys(@Nullable String catalog, @Nullable String schema, String table)
             throws SQLException {
-        return noKeys();
+        return keys("table_name = ? AND 1 = ?", "referenced_table_name", table, here(catalog, schema));
     }
 
     @Override
     public ResultSet getExportedKeys(@Nullable String catalog, @Nullable String schema, String table)
             throws SQLException {
-        return noKeys();
+        return keys("referenced_table_name = ? AND 1 = ?", "table_name", table, here(catalog, schema));
     }
 
     @Override
@@ -238,25 +239,37 @@ final class MimirDatabaseMetaData extends MetaDataDefaults {
             @Nullable String foreignSchema,
             String foreignTable)
             throws SQLException {
-        return noKeys();
+        return keys(
+                "referenced_table_name = ? AND table_name = ? AND 1 = ?",
+                "table_name",
+                parentTable,
+                foreignTable,
+                Math.min(here(parentCatalog, parentSchema), here(foreignCatalog, foreignSchema)));
     }
 
-    private ResultSet noKeys() throws SQLException {
-        return empty(
-                "PKTABLE_CAT",
-                "PKTABLE_SCHEM",
-                "PKTABLE_NAME",
-                "PKCOLUMN_NAME",
-                "FKTABLE_CAT",
-                "FKTABLE_SCHEM",
-                "FKTABLE_NAME",
-                "FKCOLUMN_NAME",
-                "KEY_SEQ",
-                "UPDATE_RULE",
-                "DELETE_RULE",
-                "FK_NAME",
-                "PK_NAME",
-                "DEFERRABILITY");
+    /** The foreign keys a condition selects, as JDBC describes them, ordered by a table name and then in key order. */
+    private ResultSet keys(String condition, String order, @Nullable Object... parameters) throws SQLException {
+        String place = "'" + CATALOG + "' AS \"%1$sTABLE_CAT\", '" + SCHEMA + "' AS \"%1$sTABLE_SCHEM\", ";
+        return query(
+                "SELECT " + String.format(Locale.ROOT, place, "PK")
+                        + "referenced_table_name AS \"PKTABLE_NAME\", referenced_column_name AS \"PKCOLUMN_NAME\", "
+                        + String.format(Locale.ROOT, place, "FK")
+                        + "table_name AS \"FKTABLE_NAME\", column_name AS \"FKCOLUMN_NAME\","
+                        + " ordinal_position AS \"KEY_SEQ\", " + rule("update_rule") + " AS \"UPDATE_RULE\", "
+                        + rule("delete_rule") + " AS \"DELETE_RULE\", constraint_name AS \"FK_NAME\","
+                        + " referenced_index_name AS \"PK_NAME\", " + DatabaseMetaData.importedKeyNotDeferrable
+                        + " AS \"DEFERRABILITY\" FROM mimir_catalog.foreign_keys WHERE " + condition
+                        + " ORDER BY " + order + ", constraint_name, ordinal_position",
+                parameters);
+    }
+
+    /** A SQL expression giving the JDBC code of the referential action named in a column. */
+    private static String rule(String column) {
+        return "CASE WHEN " + column + " = 'CASCADE' THEN " + DatabaseMetaData.importedKeyCascade
+                + " WHEN " + column + " = 'RESTRICT' THEN " + DatabaseMetaData.importedKeyRestrict
+                + " WHEN " + column + " = 'SET NULL' THEN " + DatabaseMetaData.importedKeySetNull
+                + " WHEN " + column + " = 'SET DEFAULT' THEN " + DatabaseMetaData.importedKeySetDefault
+                + " ELSE " + DatabaseMetaData.importedKeyNoAction + " END";
     }
 
     @Override

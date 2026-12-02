@@ -237,6 +237,10 @@ Implemented:
   seen by no snapshot; only then may it be removed.
 - The pages of dropped tables and indexes are never reused: open results and undo logs may still
   refer to them (ADR 0009).
+- Unique and foreign keys are judged on every stored version, not on a snapshot, after the
+  write they judge, waiting for the transactions in progress that created or deleted a version
+  with the key (`exec.KeySearch`, ADR 0014). Every write of a row is reported to the
+  statement's `exec.Referential`, including those a referential action makes.
 
 - A page is changed only under its frame's exclusive latch, followed by `markDirty`; that is what
   gets the change into the log (`PageJournalTest` checks it for the heap and the B+tree).

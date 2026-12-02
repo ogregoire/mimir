@@ -25,18 +25,17 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 - Network server and remote `Session` for the JDBC driver.
 - Window functions, recursive CTEs, views, triggers, procedures, JSON, arrays.
 
-## In progress: foreign keys
+## Foreign keys as delivered
 
-Taken ahead of milestone 9 at the owner's request (first item of `docs/TODO.md`).
+Taken ahead of milestone 9 at the owner's request (ADR 0014). Declared in `CREATE TABLE` against
+a primary key or unique constraint of an existing table or of the table itself; all five actions
+for `ON DELETE` and `ON UPDATE`; both sides write and then check against every stored version,
+waiting for transactions in progress (`exec.KeySearch`, `exec.Referential`); rules for
+`DROP TABLE`, `DROP INDEX` and `TRUNCATE`; `mimir_catalog.foreign_keys` and the JDBC key
+metadata. Tests: `15_foreign_keys.test`, `14_catalog.test`, `ConcurrencyTest`,
+`CrashRecoveryTest`, `StatementParserTest`, `MetaDataTest`. What is left is in `docs/TODO.md`.
 
-- [x] Declaration in `CREATE TABLE`, resolution against a primary key or unique constraint,
-  checks on both sides with `NO ACTION` and `RESTRICT`, rules for `DROP TABLE`, `DROP INDEX`
-  and `TRUNCATE`. Script `15_foreign_keys.test`.
-- [x] `CASCADE`, `SET NULL`, `SET DEFAULT` for `ON DELETE` and `ON UPDATE`.
-- [x] Concurrency and crash-recovery tests (`ConcurrencyTest`, `CrashRecoveryTest`).
-- [ ] `mimir_catalog.foreign_keys`, JDBC metadata, documents and ADR 0014.
-
-## Next milestone: 9. Performance pass
+## Current milestone: 9. Performance pass
 
 Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
 each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.

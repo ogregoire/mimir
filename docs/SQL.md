@@ -33,14 +33,21 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   key has a null column references nothing (`MATCH SIMPLE`). `ON DELETE` and `ON UPDATE` take
   `NO ACTION` (the default, checked when the statement ends), `RESTRICT` (checked at once),
   `CASCADE`, `SET NULL` or `SET DEFAULT`; actions follow chains of keys and stop at cycles.
-  Violations raise `23503`.
+  Violations raise `23503`. Paired columns must be of the same type, or both integers (`42804`).
+  `MATCH SIMPLE`, `NOT DEFERRABLE` and `INITIALLY IMMEDIATE` are accepted; `MATCH FULL`,
+  `DEFERRABLE` and `INITIALLY DEFERRED` raise `0A000`. A table that others reference cannot be
+  dropped without them (`2BP01`) nor truncated (`0A000`), and the index of a referenced key
+  cannot be dropped (`2BP01`).
 - `EXPLAIN query`.
 - **Catalog**, read-only: `information_schema.tables` (`table_catalog`, `table_schema`,
   `table_name`, `table_type`), `information_schema.columns` (`table_catalog`, `table_schema`,
   `table_name`, `column_name`, `ordinal_position`, `column_default`, `is_nullable`, `data_type`,
   `character_maximum_length`, `numeric_precision`, `numeric_scale`, `is_identity`) and
   `mimir_catalog.index_columns` (`table_name`, `index_name`, `is_unique`, `is_primary`,
-  `ordinal_position`, `column_name`, `is_descending`). The only schema for tables is `public`.
+  `ordinal_position`, `column_name`, `is_descending`) and `mimir_catalog.foreign_keys`
+  (`constraint_name`, `table_name`, `column_name`, `ordinal_position`, `referenced_table_name`,
+  `referenced_column_name`, `referenced_index_name`, `update_rule`, `delete_rule`; one row per
+  column pair, in the order of the referenced key). The only schema for tables is `public`.
 - `VACUUM [table]`: removes row versions nobody can see any more. It also runs by itself after a
   commit once a table has collected 1000 deleted versions and a fifth of its size. Not allowed
   inside a transaction block (`25001`).
@@ -60,6 +67,11 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   one row. Its result is that of a statement started after the other commit. After 1000 such
   restarts it fails with `40001`.
 - `SERIALIZABLE` is not supported (`0A000`).
+- Foreign keys (ADR 0014): storing a referencing row waits for an open transaction that is
+  updating the referenced row, even in columns outside the key, where PostgreSQL does not wait.
+  Constraints cannot be deferred. There is no `ALTER TABLE`, so a foreign key exists from
+  `CREATE TABLE` to `DROP TABLE`, two tables cannot reference each other, and `DROP TABLE` has
+  no `CASCADE`.
 - `BEGIN` inside a block and `COMMIT`/`ROLLBACK` outside one do nothing, without a warning.
 - Identity values handed out are not given back when a transaction rolls back (as PostgreSQL
   sequences).
@@ -80,7 +92,9 @@ The full grammar the parser accepts:
   `UPDATE ... SET ... [WHERE] [RETURNING]`, `DELETE FROM ... [WHERE] [RETURNING]`, `TRUNCATE [TABLE]`.
 - DDL: `CREATE TABLE [IF NOT EXISTS]` with column constraints (`NOT NULL`, `NULL`, `PRIMARY KEY`,
   `UNIQUE`, `DEFAULT`, `CHECK`, `REFERENCES`, `GENERATED ... AS IDENTITY`, `SERIAL`/`BIGSERIAL`) and
-  table constraints (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`); `DROP TABLE [IF EXISTS]`;
+  table constraints (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`); after `REFERENCES t [(cols)]`,
+  in any order: `ON DELETE action`, `ON UPDATE action` (`NO ACTION`, `RESTRICT`, `CASCADE`,
+  `SET NULL`, `SET DEFAULT`), `MATCH SIMPLE`, `NOT DEFERRABLE`, `INITIALLY IMMEDIATE`; `DROP TABLE [IF EXISTS]`;
   `CREATE [UNIQUE] INDEX [IF NOT EXISTS] [name] ON t (cols [ASC|DESC])`; `DROP INDEX [IF EXISTS]`.
 - Transactions: `BEGIN`/`START TRANSACTION [ISOLATION LEVEL ...]`, `COMMIT`/`END`, `ROLLBACK [TO [SAVEPOINT] s]`,
   `SAVEPOINT s`, `RELEASE [SAVEPOINT] s`,

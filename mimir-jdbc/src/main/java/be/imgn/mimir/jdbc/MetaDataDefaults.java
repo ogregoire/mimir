@@ -295,7 +295,7 @@ abstract class MetaDataDefaults implements DatabaseMetaData {
 
     @Override
     public boolean supportsIntegrityEnhancementFacility() throws SQLException {
-        return false;
+        return true;
     }
 
     @Override
