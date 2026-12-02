@@ -1,0 +1,396 @@
+# ALTER TABLE: renames, defaults, NOT NULL, and adding and dropping constraints.
+
+statement ok
+CREATE TABLE shop (id INT PRIMARY KEY, name TEXT, city TEXT DEFAULT 'here', rank INT CHECK (rank > 0))
+
+statement ok
+CREATE INDEX shop_city ON shop (city, name)
+
+statement ok
+CREATE TABLE sale (id INT PRIMARY KEY, shop INT REFERENCES shop ON DELETE CASCADE, amount NUMERIC(8, 2))
+
+statement ok
+INSERT INTO shop (id, name, rank) VALUES (1, 'one', 1), (2, 'two', NULL), (3, NULL, 3)
+
+statement ok
+INSERT INTO sale VALUES (10, 1, 5.00), (11, 2, 7.50), (12, NULL, 1.25)
+
+# ---------------------------------------------------------------- what cannot be altered
+
+statement error 42P01
+ALTER TABLE nowhere RENAME TO somewhere
+
+statement ok
+ALTER TABLE IF EXISTS nowhere RENAME TO somewhere
+
+statement error 42601
+ALTER TABLE shop
+
+statement error 42601
+ALTER TABLE shop FROB name
+
+statement ok
+BEGIN
+
+statement error 0A000
+ALTER TABLE shop RENAME TO store
+
+statement ok
+ROLLBACK
+
+# ---------------------------------------------------------------- renaming the table
+
+statement error 42P07
+ALTER TABLE shop RENAME TO sale
+
+statement error 42P07
+ALTER TABLE shop RENAME TO shop_city
+
+statement ok
+ALTER TABLE shop RENAME TO store
+
+statement error 42P01
+SELECT * FROM shop
+
+query
+SELECT id, name, city, rank FROM store ORDER BY id
+----
+1|one|here|1
+2|two|here|NULL
+3|NULL|here|3
+
+# Its constraints and indexes keep their names, and foreign keys follow it.
+query
+SELECT index_name FROM mimir_catalog.index_columns WHERE table_name = 'store' ORDER BY index_name, ordinal_position
+----
+shop_city
+shop_city
+shop_pkey
+
+query
+SELECT constraint_name, referenced_table_name, delete_rule FROM mimir_catalog.foreign_keys
+----
+sale_shop_fkey|store|CASCADE
+
+statement error 23503
+INSERT INTO sale VALUES (13, 9, 1)
+
+statement error 23505
+INSERT INTO store (id) VALUES (1)
+
+statement error 23514
+INSERT INTO store (id, rank) VALUES (4, 0)
+
+# ---------------------------------------------------------------- renaming a column
+
+statement error 42703
+ALTER TABLE store RENAME COLUMN nothing TO something
+
+statement error 42701
+ALTER TABLE store RENAME COLUMN name TO city
+
+statement ok
+ALTER TABLE store RENAME COLUMN rank TO level
+
+statement ok
+ALTER TABLE store RENAME id TO code
+
+statement error 42703
+SELECT rank FROM store
+
+# The check, the keys, the index and the foreign key all know the new names.
+statement error 23514
+UPDATE store SET level = -1 WHERE code = 1
+
+statement error 23505
+INSERT INTO store (code) VALUES (2)
+
+query
+SELECT code, level FROM store WHERE city = 'here' AND name = 'two'
+----
+2|NULL
+
+query
+SELECT column_name, referenced_column_name FROM mimir_catalog.foreign_keys
+----
+shop|code
+
+statement count 1
+DELETE FROM store WHERE code = 2
+
+query
+SELECT id FROM sale ORDER BY id
+----
+10
+12
+
+statement ok
+ALTER TABLE store RENAME COLUMN name TO title
+
+query
+SELECT code FROM store WHERE city = 'here' AND title = 'one'
+----
+1
+
+# ---------------------------------------------------------------- defaults
+
+statement error 42703
+ALTER TABLE store ALTER COLUMN nothing SET DEFAULT 1
+
+statement error 22P02
+ALTER TABLE store ALTER COLUMN level SET DEFAULT 'many'
+
+statement ok
+ALTER TABLE store ALTER COLUMN level SET DEFAULT 2 + 3
+
+statement ok
+ALTER TABLE store ALTER city DROP DEFAULT
+
+statement count 1
+INSERT INTO store (code) VALUES (5)
+
+query
+SELECT code, city, level FROM store WHERE code = 5
+----
+5|NULL|5
+
+query
+SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 'store' AND column_default IS NOT NULL
+----
+level|2 + 3
+
+# ---------------------------------------------------------------- NOT NULL
+
+statement error 23502
+ALTER TABLE store ALTER COLUMN title SET NOT NULL
+
+statement count 2
+UPDATE store SET title = 'none' WHERE title IS NULL
+
+statement ok
+ALTER TABLE store ALTER COLUMN title SET NOT NULL
+
+statement error 23502
+INSERT INTO store (code, title) VALUES (6, NULL)
+
+statement ok
+ALTER TABLE store ALTER COLUMN title DROP NOT NULL
+
+statement count 1
+INSERT INTO store (code, title) VALUES (6, NULL)
+
+statement error 42P16
+ALTER TABLE store ALTER COLUMN code DROP NOT NULL
+
+# ---------------------------------------------------------------- constraints
+
+statement error 23514
+ALTER TABLE store ADD CONSTRAINT short_title CHECK (length(title) < 4)
+
+statement error 42703
+ALTER TABLE store ADD CHECK (nothing > 0)
+
+statement ok
+ALTER TABLE store ADD CONSTRAINT titled CHECK (title IS NULL OR length(title) < 10)
+
+statement error 23514
+INSERT INTO store (code, title) VALUES (7, 'far too long a title')
+
+statement error 42710
+ALTER TABLE store ADD CONSTRAINT titled CHECK (code > 0)
+
+statement error 23505
+ALTER TABLE store ADD UNIQUE (title)
+
+statement count 1
+UPDATE store SET title = 'three' WHERE code = 3
+
+statement ok
+ALTER TABLE store ADD UNIQUE (title)
+
+statement error 23505
+INSERT INTO store (code, title) VALUES (7, 'three')
+
+statement error 42P16
+ALTER TABLE store ADD PRIMARY KEY (title)
+
+statement error 42704
+ALTER TABLE store DROP CONSTRAINT nothing
+
+statement ok
+ALTER TABLE store DROP CONSTRAINT IF EXISTS nothing
+
+statement ok
+ALTER TABLE store RENAME CONSTRAINT store_title_key TO one_title
+
+statement error 42710
+ALTER TABLE store RENAME CONSTRAINT titled TO one_title
+
+statement error 42704
+ALTER TABLE store RENAME CONSTRAINT nothing TO something
+
+query
+SELECT DISTINCT index_name FROM mimir_catalog.index_columns WHERE table_name = 'store' ORDER BY index_name
+----
+one_title
+shop_city
+shop_pkey
+
+statement ok
+ALTER TABLE store DROP CONSTRAINT one_title
+
+statement count 1
+INSERT INTO store (code, title) VALUES (7, 'three')
+
+statement ok
+ALTER TABLE store DROP CONSTRAINT titled, DROP CONSTRAINT shop_rank_check
+
+statement count 1
+UPDATE store SET level = -5, title = 'no longer too long' WHERE code = 7
+
+# A key that foreign keys reference stays, unless they go with it.
+statement error 2BP01
+ALTER TABLE store DROP CONSTRAINT shop_pkey
+
+statement ok
+ALTER TABLE sale DROP CONSTRAINT sale_shop_fkey
+
+statement count 1
+INSERT INTO sale VALUES (13, 99, 1)
+
+statement error 23503
+ALTER TABLE sale ADD FOREIGN KEY (shop) REFERENCES store
+
+statement count 1
+DELETE FROM sale WHERE id = 13
+
+statement ok
+ALTER TABLE sale ADD CONSTRAINT sale_store FOREIGN KEY (shop) REFERENCES store (code) ON DELETE SET NULL
+
+statement error 23503
+INSERT INTO sale VALUES (13, 99, 1)
+
+statement ok
+ALTER TABLE store DROP CONSTRAINT shop_pkey CASCADE
+
+query
+SELECT count(*) FROM mimir_catalog.foreign_keys
+----
+0
+
+statement count 1
+INSERT INTO store (code) VALUES (1)
+
+statement error 23505
+ALTER TABLE store ADD PRIMARY KEY (code)
+
+statement count 1
+DELETE FROM store WHERE code = 1 AND title IS NULL
+
+statement ok
+ALTER TABLE store ADD PRIMARY KEY (code)
+
+statement ok
+ALTER TABLE sale ADD CONSTRAINT sale_store FOREIGN KEY (shop) REFERENCES store
+
+# A primary key added later makes its columns NOT NULL.
+statement ok
+CREATE TABLE loose (a INT, b INT)
+
+statement ok
+INSERT INTO loose VALUES (1, NULL)
+
+statement error 23502
+ALTER TABLE loose ADD PRIMARY KEY (b, a)
+
+statement ok
+UPDATE loose SET b = 2
+
+statement ok
+ALTER TABLE loose ADD CONSTRAINT loose_main PRIMARY KEY (b, a)
+
+statement error 23502
+INSERT INTO loose VALUES (NULL, 3)
+
+# Two tables that reference each other.
+statement ok
+CREATE TABLE left_side (id INT PRIMARY KEY, other INT)
+
+statement ok
+CREATE TABLE right_side (id INT PRIMARY KEY, other INT REFERENCES left_side)
+
+statement ok
+ALTER TABLE left_side ADD FOREIGN KEY (other) REFERENCES right_side
+
+statement ok
+INSERT INTO left_side VALUES (1, NULL)
+
+statement ok
+INSERT INTO right_side VALUES (1, 1)
+
+statement ok
+UPDATE left_side SET other = 1
+
+statement error 23503
+DELETE FROM right_side
+
+statement error 2BP01
+DROP TABLE left_side
+
+statement ok
+DROP TABLE left_side, right_side
+
+# Several actions: all or none.
+statement error 42703
+ALTER TABLE loose RENAME COLUMN a TO first, ALTER COLUMN nothing SET NOT NULL
+
+query
+SELECT a, b FROM loose
+----
+1|2
+
+statement ok
+ALTER TABLE loose RENAME COLUMN a TO first, RENAME COLUMN b TO second, RENAME TO pair, ADD CHECK (first < second)
+
+statement error 23514
+INSERT INTO pair VALUES (5, 4)
+
+# ---------------------------------------------------------------- after a restart
+
+reopen
+
+query
+SELECT code, title, city, level FROM store ORDER BY code
+----
+1|one|here|1
+3|three|here|3
+5|none|NULL|5
+6|NULL|NULL|5
+7|no longer too long|NULL|-5
+
+statement error 23505
+INSERT INTO store (code) VALUES (3)
+
+statement error 23503
+INSERT INTO sale VALUES (14, 99, 1)
+
+statement error 23514
+INSERT INTO pair VALUES (5, 4)
+
+statement error 23502
+INSERT INTO pair VALUES (NULL, 4)
+
+query
+SELECT first, second FROM pair
+----
+1|2
+
+query
+SELECT constraint_name, table_name, referenced_table_name FROM mimir_catalog.foreign_keys
+----
+sale_store|sale|store
+
+query
+SELECT code FROM store WHERE city = 'here' AND title = 'three'
+----
+3

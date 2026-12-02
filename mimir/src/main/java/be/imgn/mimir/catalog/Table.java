@@ -33,7 +33,6 @@ public final class Table {
     private final AtomicLong garbage = new AtomicLong();
     private volatile long versions;
     private volatile @Nullable String primaryKeyIndex;
-    private volatile List<ForeignKey> foreignKeys = List.of();
     private volatile Statement.@Nullable CreateTable definition;
 
     Table(String name, List<Column> columns, List<Expr> checks, HeapFile heap, long catalogTid) {
@@ -196,17 +195,12 @@ public final class Table {
         return this;
     }
 
-    /**
-     * Returns the foreign keys this table holds.
-     *
-     * @return the keys that reference other tables, or this one
-     */
-    public List<ForeignKey> foreignKeys() {
-        return foreignKeys;
-    }
-
-    void foreignKeys(List<ForeignKey> keys) {
-        foreignKeys = keys;
+    /** Takes over the counters of the table this one replaces, and returns this. */
+    Table inherit(Table replaced) {
+        identity.set(replaced.identity.get());
+        garbage.set(replaced.garbage.get());
+        versions = replaced.versions;
+        return this;
     }
 
     long catalogTid() {

@@ -42,8 +42,9 @@ Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
 - [x] `sql.ast.SqlPrinter` writes expressions, types and `CREATE TABLE` back as SQL that parses
   to the same tree; every constraint has a name (checks included) and `Table.definition()` holds
   the table's definition in one canonical form. Nothing visible changes yet.
-- [ ] The statement and the actions that only change the catalog: renames, defaults, `NOT NULL`,
-  adding and dropping constraints.
+- [x] The statement and the actions that only change the catalog: renames, defaults, `NOT NULL`,
+  adding and dropping constraints (`catalog.Alteration`, `Catalog.alter`, `exec.Alterer`). Script
+  `16_alter_table.test`.
 - [ ] The actions that change the stored columns, by copying the table: add column, drop
   column, change type.
 - [ ] Crash and concurrency tests, documents, ADR 0015.

@@ -200,7 +200,7 @@ final class SystemTables {
     private static List<Object[]> foreignKeys(Catalog catalog) {
         List<Object[]> rows = new ArrayList<>();
         for (Table table : sorted(catalog)) {
-            List<ForeignKey> keys = new ArrayList<>(table.foreignKeys());
+            List<ForeignKey> keys = new ArrayList<>(catalog.foreignKeys(table));
             keys.sort(Comparator.comparing(ForeignKey::name));
             for (ForeignKey key : keys) {
                 Table referenced = Objects.requireNonNull(catalog.table(key.referencedTable()));

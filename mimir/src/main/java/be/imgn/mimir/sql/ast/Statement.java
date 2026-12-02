@@ -13,6 +13,7 @@ public sealed interface Statement
                 Statement.Truncate,
                 Statement.CreateTable,
                 Statement.DropTable,
+                Statement.AlterTable,
                 Statement.CreateIndex,
                 Statement.DropIndex,
                 Statement.Begin,
@@ -196,6 +197,103 @@ public sealed interface Statement
      * @param references the referenced table and columns
      */
     record ForeignKey(@Nullable String name, List<String> columns, Reference references) implements TableConstraint {}
+
+    /**
+     * {@code ALTER TABLE [IF EXISTS] name action, ...}.
+     *
+     * @param name the table
+     * @param ifExists whether IF EXISTS was given
+     * @param actions what to change, in order
+     * @param position the one-based position in the SQL text, for error messages
+     */
+    record AlterTable(QualifiedName name, boolean ifExists, List<AlterAction> actions, int position)
+            implements Statement {}
+
+    /** One change of an {@code ALTER TABLE}. */
+    sealed interface AlterAction {}
+
+    /**
+     * {@code ADD [COLUMN] [IF NOT EXISTS] definition}.
+     *
+     * @param column the column with its constraints
+     * @param ifNotExists whether IF NOT EXISTS was given
+     */
+    record AddColumn(ColumnDef column, boolean ifNotExists) implements AlterAction {}
+
+    /**
+     * {@code DROP [COLUMN] [IF EXISTS] name [CASCADE]}.
+     *
+     * @param column the column
+     * @param ifExists whether IF EXISTS was given
+     * @param cascade whether what depends on the column goes with it
+     */
+    record DropColumn(String column, boolean ifExists, boolean cascade) implements AlterAction {}
+
+    /**
+     * {@code ALTER [COLUMN] name TYPE type [USING expression]}.
+     *
+     * @param column the column
+     * @param type its new type
+     * @param using computes the new value from the row, or null to cast the old value
+     */
+    record AlterType(String column, DataType type, @Nullable Expr using) implements AlterAction {}
+
+    /**
+     * {@code ALTER [COLUMN] name SET DEFAULT expression} or {@code DROP DEFAULT}.
+     *
+     * @param column the column
+     * @param value the new default, or null for none
+     * @param text the new default as written, or null
+     */
+    record SetDefault(
+            String column, @Nullable Expr value, @Nullable String text) implements AlterAction {}
+
+    /**
+     * {@code ALTER [COLUMN] name SET NOT NULL} or {@code DROP NOT NULL}.
+     *
+     * @param column the column
+     * @param notNull whether nulls are refused from now on
+     */
+    record SetNotNull(String column, boolean notNull) implements AlterAction {}
+
+    /**
+     * {@code ADD table-constraint}.
+     *
+     * @param constraint the constraint
+     */
+    record AddConstraint(TableConstraint constraint) implements AlterAction {}
+
+    /**
+     * {@code DROP CONSTRAINT [IF EXISTS] name [CASCADE]}.
+     *
+     * @param name the constraint
+     * @param ifExists whether IF EXISTS was given
+     * @param cascade whether the foreign keys that depend on the constraint go with it
+     */
+    record DropConstraint(String name, boolean ifExists, boolean cascade) implements AlterAction {}
+
+    /**
+     * {@code RENAME TO name}.
+     *
+     * @param name the new name of the table
+     */
+    record RenameTable(String name) implements AlterAction {}
+
+    /**
+     * {@code RENAME [COLUMN] from TO to}.
+     *
+     * @param from the column
+     * @param to its new name
+     */
+    record RenameColumn(String from, String to) implements AlterAction {}
+
+    /**
+     * {@code RENAME CONSTRAINT from TO to}.
+     *
+     * @param from the constraint
+     * @param to its new name
+     */
+    record RenameConstraint(String from, String to) implements AlterAction {}
 
     /**
      * {@code DROP TABLE [IF EXISTS] names}.

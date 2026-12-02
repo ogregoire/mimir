@@ -39,6 +39,7 @@ final class StatementParser {
         STATEMENTS.put(Keyword.VACUUM, StatementParser::vacuum);
         STATEMENTS.put(Keyword.CREATE, StatementParser::create);
         STATEMENTS.put(Keyword.DROP, StatementParser::drop);
+        STATEMENTS.put(Keyword.ALTER, StatementParser::alter);
         STATEMENTS.put(Keyword.BEGIN, StatementParser::begin);
         STATEMENTS.put(Keyword.START, StatementParser::begin);
         STATEMENTS.put(Keyword.COMMIT, StatementParser::commit);
@@ -410,6 +411,102 @@ final class StatementParser {
             names.add(queries.qualifiedName());
         } while (tokens.accept(TokenKind.COMMA));
         return new Statement.DropTable(names, ifExists, position);
+    }
+
+    private Statement alter() {
+        tokens.advance();
+        tokens.expect(Keyword.TABLE);
+        boolean ifExists = ifExists();
+        int position = tokens.position();
+        QualifiedName name = queries.qualifiedName();
+        List<Statement.AlterAction> actions = new ArrayList<>();
+        do {
+            actions.add(alterAction());
+        } while (tokens.accept(TokenKind.COMMA));
+        return new Statement.AlterTable(name, ifExists, actions, position);
+    }
+
+    private Statement.AlterAction alterAction() {
+        if (tokens.acceptWord("add")) {
+            return add();
+        }
+        if (tokens.accept(Keyword.DROP)) {
+            return dropPart();
+        }
+        if (tokens.acceptWord("rename")) {
+            return rename();
+        }
+        tokens.expect(Keyword.ALTER);
+        tokens.acceptWord("column");
+        String column = tokens.identifier();
+        return tokens.accept(Keyword.DROP) ? dropColumnRule(column) : setColumnRule(column);
+    }
+
+    private Statement.AlterAction add() {
+        if (atTableConstraint()) {
+            return new Statement.AddConstraint(tableConstraint());
+        }
+        tokens.acceptWord("column");
+        boolean ifNotExists = ifNotExists();
+        return new Statement.AddColumn(columnDef(), ifNotExists);
+    }
+
+    private Statement.AlterAction dropPart() {
+        boolean constraint = tokens.accept(Keyword.CONSTRAINT);
+        if (!constraint) {
+            tokens.acceptWord("column");
+        }
+        boolean ifExists = ifExists();
+        String name = tokens.identifier();
+        boolean cascade = tokens.acceptWord("cascade");
+        if (!cascade) {
+            tokens.acceptWord("restrict");
+        }
+        return constraint
+                ? new Statement.DropConstraint(name, ifExists, cascade)
+                : new Statement.DropColumn(name, ifExists, cascade);
+    }
+
+    private Statement.AlterAction rename() {
+        if (tokens.accept(Keyword.TO)) {
+            return new Statement.RenameTable(tokens.identifier());
+        }
+        boolean constraint = tokens.accept(Keyword.CONSTRAINT);
+        if (!constraint) {
+            tokens.acceptWord("column");
+        }
+        String from = tokens.identifier();
+        tokens.expect(Keyword.TO);
+        String to = tokens.identifier();
+        return constraint ? new Statement.RenameConstraint(from, to) : new Statement.RenameColumn(from, to);
+    }
+
+    private Statement.AlterAction dropColumnRule(String column) {
+        if (tokens.accept(Keyword.DEFAULT)) {
+            return new Statement.SetDefault(column, null, null);
+        }
+        tokens.expect(Keyword.NOT);
+        tokens.expect(Keyword.NULL);
+        return new Statement.SetNotNull(column, false);
+    }
+
+    private Statement.AlterAction setColumnRule(String column) {
+        boolean set = tokens.accept(Keyword.SET);
+        if (set && tokens.accept(Keyword.DEFAULT)) {
+            int start = tokens.mark();
+            Expr value = queries.expr();
+            return new Statement.SetDefault(column, value, tokens.textSince(start));
+        }
+        if (set && tokens.accept(Keyword.NOT)) {
+            tokens.expect(Keyword.NULL);
+            return new Statement.SetNotNull(column, true);
+        }
+        if ((set && !tokens.acceptWord("data")) || !tokens.acceptWord("type")) {
+            throw tokens.error();
+        }
+        DataType type = queries.type();
+        Expr using = tokens.accept(Keyword.USING) ? queries.expr() : null;
+        return new Statement.AlterType(column, type, using);
     }
 
     // ---------------------------------------------------------------- transactions

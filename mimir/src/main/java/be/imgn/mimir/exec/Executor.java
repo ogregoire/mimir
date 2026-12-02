@@ -32,6 +32,8 @@ public final class Executor {
             Map.entry(Statement.Truncate.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.CreateTable.class, (x, s, sql, c) -> x.createTable((Statement.CreateTable) s, sql, c)),
             Map.entry(Statement.DropTable.class, (x, s, sql, c) -> x.dropTable((Statement.DropTable) s, c)),
+            Map.entry(
+                    Statement.AlterTable.class, (x, s, sql, c) -> Alterer.run(x.catalog, (Statement.AlterTable) s, c)),
             Map.entry(Statement.CreateIndex.class, (x, s, sql, c) -> x.createIndex((Statement.CreateIndex) s, c)),
             Map.entry(Statement.DropIndex.class, (x, s, sql, c) -> x.dropIndex((Statement.DropIndex) s, c)),
             Map.entry(Statement.Vacuum.class, (x, s, sql, c) -> x.vacuum((Statement.Vacuum) s)),
@@ -39,6 +41,7 @@ public final class Executor {
     private static final Set<Class<? extends Statement>> DEFINITIONS = Set.of(
             Statement.CreateTable.class,
             Statement.DropTable.class,
+            Statement.AlterTable.class,
             Statement.CreateIndex.class,
             Statement.DropIndex.class);
 

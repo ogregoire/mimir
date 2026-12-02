@@ -5,6 +5,7 @@ import org.jspecify.annotations.Nullable;
 /** SQL keywords. Reserved ones cannot be used as identifiers without quoting. */
 enum Keyword {
     ALL(true),
+    ALTER(false),
     ALWAYS(false),
     AND(true),
     AS(true),

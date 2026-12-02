@@ -55,7 +55,7 @@ final class Referential {
      */
     void written(Table table, Object @Nullable [] before, Object @Nullable [] after, ExecContext context) {
         if (after != null) {
-            for (ForeignKey key : table.foreignKeys()) {
+            for (ForeignKey key : catalog.foreignKeys(table)) {
                 @Nullable Object[] values = values(after, key, false);
                 boolean changed = before == null || !Arrays.equals(encode(key, values), encode(key, before, false));
                 if (changed && !hasNull(values)) {

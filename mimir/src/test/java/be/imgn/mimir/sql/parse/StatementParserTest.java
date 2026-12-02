@@ -187,6 +187,62 @@ class StatementParserTest {
     }
 
     @Test
+    void alterTable() {
+        Statement.AlterTable alter = (Statement.AlterTable) SqlParser.parse("""
+                ALTER TABLE IF EXISTS public.t
+                    ADD COLUMN IF NOT EXISTS a INT NOT NULL DEFAULT 1,
+                    ADD b TEXT REFERENCES p,
+                    DROP COLUMN IF EXISTS c CASCADE,
+                    DROP d RESTRICT,
+                    ALTER COLUMN e SET DATA TYPE NUMERIC(8, 2) USING e * 2,
+                    ALTER f TYPE TEXT,
+                    ALTER COLUMN g SET DEFAULT now(),
+                    ALTER COLUMN g DROP DEFAULT,
+                    ALTER h SET NOT NULL,
+                    ALTER h DROP NOT NULL,
+                    ADD CONSTRAINT k PRIMARY KEY (a, b),
+                    ADD CHECK (a > 0),
+                    DROP CONSTRAINT IF EXISTS k CASCADE,
+                    RENAME TO u,
+                    RENAME COLUMN a TO z,
+                    RENAME b TO y,
+                    RENAME CONSTRAINT k TO l
+                """);
+
+        assertThat(alter.ifExists()).isTrue();
+        assertThat(alter.name()).isEqualTo(new QualifiedName("public", "t"));
+        List<Statement.AlterAction> actions = alter.actions();
+        assertThat(actions).hasSize(17);
+        Statement.AddColumn add = (Statement.AddColumn) actions.get(0);
+        assertThat(add.ifNotExists()).isTrue();
+        assertThat(add.column().notNull()).isTrue();
+        assertThat(((Statement.AddColumn) actions.get(1)).column().references()).isNotNull();
+        assertThat(actions.get(2)).isEqualTo(new Statement.DropColumn("c", true, true));
+        assertThat(actions.get(3)).isEqualTo(new Statement.DropColumn("d", false, false));
+        Statement.AlterType type = (Statement.AlterType) actions.get(4);
+        assertThat(type.type()).isEqualTo(new DataType(TypeKind.NUMERIC, 8, 2));
+        assertThat(type.using()).isNotNull();
+        assertThat(actions.get(5)).isEqualTo(new Statement.AlterType("f", DataType.of(TypeKind.TEXT), null));
+        assertThat(((Statement.SetDefault) actions.get(6)).text()).isEqualTo("now()");
+        assertThat(actions.get(7)).isEqualTo(new Statement.SetDefault("g", null, null));
+        assertThat(actions.get(8)).isEqualTo(new Statement.SetNotNull("h", true));
+        assertThat(actions.get(9)).isEqualTo(new Statement.SetNotNull("h", false));
+        assertThat(actions.get(10))
+                .isEqualTo(new Statement.AddConstraint(new Statement.PrimaryKey("k", List.of("a", "b"))));
+        assertThat(actions.get(11)).isInstanceOf(Statement.AddConstraint.class);
+        assertThat(actions.get(12)).isEqualTo(new Statement.DropConstraint("k", true, true));
+        assertThat(actions.get(13)).isEqualTo(new Statement.RenameTable("u"));
+        assertThat(actions.get(14)).isEqualTo(new Statement.RenameColumn("a", "z"));
+        assertThat(actions.get(15)).isEqualTo(new Statement.RenameColumn("b", "y"));
+        assertThat(actions.get(16)).isEqualTo(new Statement.RenameConstraint("k", "l"));
+        assertThatThrownBy(() -> SqlParser.parse("ALTER TABLE t ALTER COLUMN a SET TYPE INT"))
+                .isInstanceOf(MimirException.class);
+        assertThat(((Statement.CreateTable) SqlParser.parse("CREATE TABLE t (alter INT, add INT, rename INT)"))
+                        .columns())
+                .hasSize(3);
+    }
+
+    @Test
     void indexesAndDrops() {
         Statement.CreateIndex index =
                 (Statement.CreateIndex) SqlParser.parse("CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a, b DESC)");

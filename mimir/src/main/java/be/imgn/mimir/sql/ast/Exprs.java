@@ -3,8 +3,10 @@ package be.imgn.mimir.sql.ast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /** Generic traversal of expression trees. */
 public final class Exprs {
@@ -25,7 +27,77 @@ public final class Exprs {
             Map.entry(Expr.Cast.class, e -> List.of(((Expr.Cast) e).operand())),
             Map.entry(Expr.Call.class, e -> ((Expr.Call) e).args()));
 
+    private static final Map<Class<? extends Expr>, BiFunction<Expr, UnaryOperator<Expr>, Expr>> REBUILD =
+            Map.ofEntries(
+                    Map.entry(Expr.Negate.class, (e, f) -> new Expr.Negate(f.apply(((Expr.Negate) e).operand()))),
+                    Map.entry(Expr.Not.class, (e, f) -> new Expr.Not(f.apply(((Expr.Not) e).operand()))),
+                    Map.entry(Expr.Binary.class, (e, f) -> {
+                        Expr.Binary binary = (Expr.Binary) e;
+                        return new Expr.Binary(binary.op(), f.apply(binary.left()), f.apply(binary.right()));
+                    }),
+                    Map.entry(Expr.IsNull.class, (e, f) -> {
+                        Expr.IsNull test = (Expr.IsNull) e;
+                        return new Expr.IsNull(f.apply(test.operand()), test.negated());
+                    }),
+                    Map.entry(Expr.Between.class, (e, f) -> {
+                        Expr.Between between = (Expr.Between) e;
+                        return new Expr.Between(
+                                f.apply(between.operand()),
+                                f.apply(between.low()),
+                                f.apply(between.high()),
+                                between.negated());
+                    }),
+                    Map.entry(Expr.InList.class, (e, f) -> {
+                        Expr.InList in = (Expr.InList) e;
+                        return new Expr.InList(f.apply(in.operand()), all(in.items(), f), in.negated());
+                    }),
+                    Map.entry(Expr.Like.class, (e, f) -> {
+                        Expr.Like like = (Expr.Like) e;
+                        return new Expr.Like(
+                                f.apply(like.operand()),
+                                f.apply(like.pattern()),
+                                like.negated(),
+                                like.caseInsensitive());
+                    }),
+                    Map.entry(Expr.Case.class, (e, f) -> caseOf((Expr.Case) e, f)),
+                    Map.entry(Expr.Cast.class, (e, f) -> {
+                        Expr.Cast cast = (Expr.Cast) e;
+                        return new Expr.Cast(f.apply(cast.operand()), cast.type());
+                    }),
+                    Map.entry(Expr.Call.class, (e, f) -> {
+                        Expr.Call call = (Expr.Call) e;
+                        return new Expr.Call(call.name(), all(call.args(), f), call.distinct(), call.star());
+                    }));
+
     private Exprs() {}
+
+    /**
+     * Rebuilds an expression with its leaves replaced: literals, columns, parameters and subqueries.
+     *
+     * @param expr the expression
+     * @param leaf gives the replacement of a leaf, or the leaf itself
+     * @return the rebuilt expression
+     */
+    public static Expr map(Expr expr, UnaryOperator<Expr> leaf) {
+        BiFunction<Expr, UnaryOperator<Expr>, Expr> rebuild = REBUILD.get(expr.getClass());
+        return rebuild == null ? leaf.apply(expr) : rebuild.apply(expr, child -> map(child, leaf));
+    }
+
+    private static List<Expr> all(List<Expr> items, UnaryOperator<Expr> change) {
+        List<Expr> changed = new ArrayList<>();
+        items.forEach(item -> changed.add(change.apply(item)));
+        return changed;
+    }
+
+    private static Expr caseOf(Expr.Case choice, UnaryOperator<Expr> change) {
+        List<Expr.When> whens = new ArrayList<>();
+        for (Expr.When when : choice.whens()) {
+            whens.add(new Expr.When(change.apply(when.condition()), change.apply(when.result())));
+        }
+        Expr operand = choice.operand() == null ? null : change.apply(choice.operand());
+        Expr otherwise = choice.otherwise() == null ? null : change.apply(choice.otherwise());
+        return new Expr.Case(operand, whens, otherwise);
+    }
 
     /**
      * Returns the direct subexpressions of an expression. Subqueries are not entered.

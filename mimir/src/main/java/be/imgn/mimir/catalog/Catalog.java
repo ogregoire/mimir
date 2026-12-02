@@ -5,6 +5,7 @@ import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.QualifiedName;
+import be.imgn.mimir.sql.ast.SqlPrinter;
 import be.imgn.mimir.sql.ast.Statement;
 import be.imgn.mimir.sql.parse.SqlParser;
 import be.imgn.mimir.storage.BTree;
@@ -69,7 +70,7 @@ public final class Catalog {
     private final Map<String, Index> indexes = new ConcurrentHashMap<>();
     private final AtomicLong generation = new AtomicLong();
     private final long nextXid;
-    private volatile Referencing referencing = new Referencing(-1, Map.of());
+    private volatile Keys keys = new Keys(-1, Map.of(), Map.of());
 
     private Catalog(BufferPool pool, HeapFile heap, long nextXid) {
         this.pool = pool;
@@ -187,7 +188,7 @@ public final class Catalog {
             boolean[] ascending = new boolean[key.columns().length];
             createIndex(key.indexName(), table, key.columns(), ascending, true, transaction);
         }
-        table.foreignKeys(ForeignKeys.resolve(table, parsed.foreignKeys(), tables::get));
+        ForeignKeys.resolve(table, parsed.foreignKeys(), tables::get);
         generation.incrementAndGet();
         return table;
     }
@@ -206,11 +207,24 @@ public final class Catalog {
      */
     public Index createIndex(
             String name, Table table, int[] columns, boolean[] descending, boolean unique, Transaction transaction) {
+        Index index = new Index(name, table.name(), columns, descending, unique, BTree.create(pool), 0);
+        return recordIndex(index, table, transaction);
+    }
+
+    /** Records an index over a tree that exists, and attaches it to its table. */
+    private Index recordIndex(Index described, Table table, Transaction transaction) {
+        String name = described.name();
         requireFree(name);
-        BTree tree = BTree.create(pool);
+        BTree tree = described.tree();
+        boolean unique = described.unique();
+        int width = described.width();
         StringBuilder sql = new StringBuilder(unique ? "CREATE UNIQUE INDEX " : "CREATE INDEX ");
         sql.append(quote(name)).append(" ON ").append(quote(table.name())).append(" (");
-        for (int i = 0; i < columns.length; i++) {
+        int[] columns = new int[width];
+        boolean[] descending = new boolean[width];
+        for (int i = 0; i < width; i++) {
+            columns[i] = described.column(i);
+            descending[i] = described.descending(i);
             sql.append(i == 0 ? "" : ", ")
                     .append(quote(table.columns().get(columns[i]).name()));
             sql.append(descending[i] ? " DESC" : "");
@@ -226,6 +240,113 @@ public final class Catalog {
             table.indexes().remove(index);
         }));
         return index;
+    }
+
+    /**
+     * Replaces a table by what an alteration makes of it. The rows stay where they are, or are those of another heap
+     * that the caller has filled in the new layout; in that case every index is created empty for the caller to fill.
+     *
+     * @param old the table as it is
+     * @param change what becomes of it
+     * @param heap the heap of the altered table: that of {@code old}, or a new one
+     * @param moved for every column of {@code old}, its position in the altered table, or -1 if it is dropped
+     * @param transaction the transaction of the statement; the table is as before unless it commits
+     * @return the altered table and the indexes the caller must fill
+     * @throws MimirException if the new definition is not valid or a name it needs is taken
+     */
+    public Altered alter(Table old, Alteration change, HeapFile heap, int[] moved, Transaction transaction) {
+        String name = localName(change.definition().name());
+        TableDefinition parsed = TableDefinition.of(name, change.definition());
+        erase(old.catalogTid(), transaction, tid -> {
+            old.catalogTid(tid);
+            tables.put(old.name(), old);
+        });
+        tables.remove(old.name());
+        List<Index> previous = List.copyOf(old.indexes());
+        for (Index index : previous) {
+            erase(index.catalogTid(), transaction, tid -> {
+                index.catalogTid(tid);
+                indexes.put(index.name(), index);
+            });
+            indexes.remove(index.name());
+        }
+        requireFree(name);
+        String sql = SqlPrinter.createTable(parsed.canonical());
+        long tid = record(new Object[] {KIND_TABLE, name, heap.headPage(), sql}, transaction);
+        Table table = parsed.build(heap, tid).inherit(old);
+        tables.put(name, table);
+        transaction.log(new Unrecord(tid, () -> tables.remove(name, table)));
+        List<Index> empty = reindex(old, table, parsed, change, moved, transaction);
+        change.others().forEach((other, definition) -> redefine(other, definition, transaction));
+        generation.incrementAndGet();
+        return new Altered(table, empty);
+    }
+
+    /** Gives the altered table the indexes it keeps and the ones its keys need; returns those left to fill. */
+    private List<Index> reindex(
+            Table old, Table table, TableDefinition parsed, Alteration change, int[] moved, Transaction transaction) {
+        Set<String> keys = new HashSet<>();
+        parsed.keys().forEach(key -> keys.add(key.indexName()));
+        Set<String> wereKeys = keyNames(old.definition());
+        boolean sameHeap = old.heap() == table.heap();
+        List<Index> empty = new ArrayList<>();
+        for (Index index : old.indexes()) {
+            String name = change.indexName(index.name());
+            int[] columns = new int[index.width()];
+            boolean[] descending = new boolean[index.width()];
+            boolean kept = !wereKeys.contains(index.name()) || keys.contains(name);
+            for (int i = 0; i < columns.length; i++) {
+                columns[i] = moved[index.column(i)];
+                descending[i] = index.descending(i);
+                kept &= columns[i] >= 0;
+            }
+            if (kept) {
+                keys.remove(name);
+            }
+            if (kept && sameHeap) {
+                recordIndex(
+                        new Index(name, table.name(), columns, descending, index.unique(), index.tree(), 0),
+                        table,
+                        transaction);
+            } else if (kept) {
+                empty.add(createIndex(name, table, columns, descending, index.unique(), transaction));
+            }
+        }
+        for (TableDefinition.Key key : parsed.keys()) {
+            if (keys.contains(key.indexName())) {
+                boolean[] ascending = new boolean[key.columns().length];
+                empty.add(createIndex(key.indexName(), table, key.columns(), ascending, true, transaction));
+            }
+        }
+        return empty;
+    }
+
+    private static Set<String> keyNames(Statement.CreateTable definition) {
+        Set<String> names = new HashSet<>();
+        for (Statement.TableConstraint constraint : definition.constraints()) {
+            if (constraint instanceof Statement.PrimaryKey key) {
+                names.add(Objects.requireNonNull(key.name()));
+            } else if (constraint instanceof Statement.Unique key) {
+                names.add(Objects.requireNonNull(key.name()));
+            }
+        }
+        return names;
+    }
+
+    /** Stores a new definition for a table whose columns and storage stay as they are. */
+    private void redefine(String name, Statement.CreateTable definition, Transaction transaction) {
+        Table table = Objects.requireNonNull(tables.get(name));
+        Statement.CreateTable before = table.definition();
+        Statement.CreateTable canonical = TableDefinition.of(name, definition).canonical();
+        erase(table.catalogTid(), transaction, tid -> {
+            table.catalogTid(tid);
+            table.definition(before);
+        });
+        Object[] row = {KIND_TABLE, name, table.heap().headPage(), SqlPrinter.createTable(canonical)};
+        long tid = record(row, transaction);
+        table.catalogTid(tid);
+        table.definition(canonical);
+        transaction.log(new Unrecord(tid, () -> {}));
     }
 
     /**
@@ -247,26 +368,56 @@ public final class Catalog {
     }
 
     /**
+     * Returns the foreign keys a table holds.
+     *
+     * @param table the referencing table
+     * @return the keys that reference other tables, or the table itself
+     */
+    public List<ForeignKey> foreignKeys(Table table) {
+        return keys().held().getOrDefault(table.name(), List.of());
+    }
+
+    /**
      * Returns the foreign keys that reference a table, its own included.
      *
      * @param table the referenced table
      * @return the keys, of any table, whose referenced table it is
      */
     public List<ForeignKey> referencing(Table table) {
-        Referencing current = referencing;
+        return keys().referencing().getOrDefault(table.name(), List.of());
+    }
+
+    /** Resolves the foreign keys of every table, once for each state of the catalog. */
+    private Keys keys() {
+        Keys current = keys;
         long now = generation.get();
         if (current.generation() != now) {
-            Map<String, List<ForeignKey>> keys = new HashMap<>();
-            for (Table each : tables.values()) {
-                for (ForeignKey key : each.foreignKeys()) {
-                    keys.computeIfAbsent(key.referencedTable(), name -> new ArrayList<>())
+            Map<String, List<ForeignKey>> held = new HashMap<>();
+            Map<String, List<ForeignKey>> referencing = new HashMap<>();
+            for (Table table : tables.values()) {
+                List<ForeignKey> resolved = ForeignKeys.resolve(table, declared(table.definition()), tables::get);
+                held.put(table.name(), resolved);
+                for (ForeignKey key : resolved) {
+                    referencing
+                            .computeIfAbsent(key.referencedTable(), name -> new ArrayList<>())
                             .add(key);
                 }
             }
-            current = new Referencing(now, keys);
-            referencing = current;
+            current = new Keys(now, held, referencing);
+            keys = current;
         }
-        return current.keys().getOrDefault(table.name(), List.of());
+        return current;
+    }
+
+    /** The foreign keys a definition declares. */
+    static List<Statement.ForeignKey> declared(Statement.CreateTable definition) {
+        List<Statement.ForeignKey> declared = new ArrayList<>();
+        for (Statement.TableConstraint constraint : definition.constraints()) {
+            if (constraint instanceof Statement.ForeignKey key) {
+                declared.add(key);
+            }
+        }
+        return declared;
     }
 
     /**
@@ -393,7 +544,7 @@ public final class Catalog {
         }
     }
 
-    private void requireFree(String name) {
+    void requireFree(String name) {
         if (tables.containsKey(name) || indexes.containsKey(name)) {
             throw new MimirException(SqlState.DUPLICATE_TABLE, "relation \"" + name + "\" already exists");
         }
@@ -421,14 +572,13 @@ public final class Catalog {
 
     /** Rebuilds the in-memory catalog from the catalog heap: tables first, then their indexes. */
     private void load() {
-        Map<Table, List<Statement.ForeignKey>> declared = new HashMap<>();
         List<Object[]> indexRows = new ArrayList<>();
         List<Long> indexTids = new ArrayList<>();
         HeapCursor cursor = heap.cursor();
         while (cursor.next()) {
             Object[] row = RowCodec.decode(cursor.page(), cursor.offset(), cursor.length(), ROW_TYPES);
             if (KIND_TABLE.equals(row[ROW_KIND])) {
-                loadTable(row, cursor.tid(), declared);
+                loadTable(row, cursor.tid());
             } else {
                 indexRows.add(row);
                 indexTids.add(cursor.tid());
@@ -437,17 +587,13 @@ public final class Catalog {
         for (int i = 0; i < indexRows.size(); i++) {
             loadIndex(indexRows.get(i), indexTids.get(i));
         }
-        declared.forEach((table, keys) -> table.foreignKeys(ForeignKeys.resolve(table, keys, tables::get)));
     }
 
-    private void loadTable(Object[] row, long tid, Map<Table, List<Statement.ForeignKey>> declared) {
+    private void loadTable(Object[] row, long tid) {
         Statement.CreateTable definition = (Statement.CreateTable) SqlParser.parse((String) row[ROW_SQL]);
         String name = localName(definition.name());
         HeapFile tableHeap = HeapFile.open(pool, (Long) row[ROW_ROOT]);
-        TableDefinition parsed = TableDefinition.of(name, definition);
-        Table table = parsed.build(tableHeap, tid);
-        tables.put(name, table);
-        declared.put(table, parsed.foreignKeys());
+        tables.put(name, TableDefinition.of(name, definition).build(tableHeap, tid));
     }
 
     private void loadIndex(Object[] row, long tid) {
@@ -471,12 +617,22 @@ public final class Catalog {
     }
 
     /**
-     * The foreign keys by the table they reference, as of a generation of the catalog.
+     * The outcome of {@link #alter}.
      *
-     * @param generation the generation the map was computed at
-     * @param keys the keys by referenced table name
+     * @param table the altered table
+     * @param empty the indexes that were created empty and must be filled with the table's rows
      */
-    private record Referencing(long generation, Map<String, List<ForeignKey>> keys) {}
+    public record Altered(Table table, List<Index> empty) {}
+
+    /**
+     * The resolved foreign keys, as of a generation of the catalog.
+     *
+     * @param generation the generation the maps were computed at
+     * @param held the keys by the name of the table that holds them
+     * @param referencing the keys by the name of the table they reference
+     */
+    private record Keys(
+            long generation, Map<String, List<ForeignKey>> held, Map<String, List<ForeignKey>> referencing) {}
 
     /** Undoes the creation of an object: its catalog row goes, and it is forgotten in memory. */
     private final class Unrecord implements Undo {
