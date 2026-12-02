@@ -33,6 +33,9 @@ public final class Page {
     /** Page type: B+tree inner node. */
     public static final byte TYPE_INNER = 3;
 
+    /** Page type: the database meta page. */
+    public static final byte TYPE_META = 4;
+
     /** The value of {@link #link(MemorySegment)} when there is no linked page. */
     public static final long NO_LINK = -1L;
 

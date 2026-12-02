@@ -24,6 +24,9 @@ public final class SqlState {
     /** A text value is not a valid representation of the requested type. */
     public static final String INVALID_TEXT_REPRESENTATION = "22P02";
 
+    /** A schema does not exist. */
+    public static final String INVALID_SCHEMA_NAME = "3F000";
+
     /** A NOT NULL column received a null. */
     public static final String NOT_NULL_VIOLATION = "23502";
 
