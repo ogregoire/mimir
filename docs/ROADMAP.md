@@ -36,9 +36,10 @@ Nothing had been measured so far; designs were chosen for correctness. Steps:
   a transaction of two reads and two updates, the same through JDBC; on 1 and 4 threads (16 for
   `SYNC` commits), under `SYNC` and `RELAXED`. For the structural review: updates with 0, 1 and
   3 secondary indexes, lookups of a row with dead versions, bytes per row in the data file and
-  in the log, log bytes per change after a checkpoint. Optional Flight Recorder profile and
-  summary per measurement.
-- [ ] Run them and record the results, with hardware and filesystem, in `docs/BENCHMARKS.md`.
+  in the log, log bytes per change after a checkpoint, a table larger than the buffer pool.
+  Optional Flight Recorder profile and summary per measurement (execution, allocation, lock
+  waits, file forces).
+- [x] Run them and record the results, with hardware and filesystem, in `docs/BENCHMARKS.md`.
 - [ ] A written review of the structural choices that are expensive to change — versions in the
   heap with an index entry per version, heap plus secondary primary-key index, 24-byte tuple
   header, page-diff journaling with full page images — giving for each the measured cost of the

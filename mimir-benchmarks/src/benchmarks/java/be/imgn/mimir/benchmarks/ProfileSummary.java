@@ -27,6 +27,14 @@ final class ProfileSummary {
     /** The event sampling what threads allocate. */
     static final String ALLOCATION = "jdk.ObjectAllocationSample";
 
+    /** The events of a thread waiting for a monitor or parked. */
+    static final Set<String> WAITS = Set.of("jdk.JavaMonitorEnter", "jdk.ThreadPark");
+
+    /** The event of a file being forced to disk. */
+    static final String FORCE = "jdk.FileForce";
+
+    private static final String OUTSIDE = "(outside the engine)";
+    private static final long MILLISECOND = 1_000_000;
     private static final String ENGINE = "be.imgn.mimir.";
     private static final String BENCHMARKS = ENGINE + "benchmarks.";
     private static final Pattern LAMBDA_ADDRESS = Pattern.compile("\\.0x[0-9a-f]+");
@@ -38,8 +46,12 @@ final class ProfileSummary {
     private final Map<String, Long> packages = new HashMap<>();
     private final Map<String, Long> allocated = new HashMap<>();
     private final Map<String, Long> allocators = new HashMap<>();
+    private final Map<String, Long> waits = new HashMap<>();
     private long samples;
     private long bytes;
+    private long waited;
+    private long forces;
+    private long forcing;
 
     private ProfileSummary() {}
 
@@ -49,16 +61,39 @@ final class ProfileSummary {
         for (RecordedEvent event : RecordingFile.readAllEvents(file)) {
             String type = event.getEventType().getName();
             RecordedStackTrace stack = event.getStackTrace();
-            if (stack == null || stack.getFrames().isEmpty()) {
-                continue;
-            }
-            if (EXECUTION.equals(type)) {
-                summary.executed(stack.getFrames());
-            } else if (ALLOCATION.equals(type)) {
-                summary.allocated(event, stack.getFrames());
+            List<RecordedFrame> frames = stack == null ? List.of() : stack.getFrames();
+            if (FORCE.equals(type)) {
+                summary.forces++;
+                summary.forcing += event.getDuration().toNanos();
+            } else if (!frames.isEmpty()) {
+                summary.sampled(type, event, frames);
             }
         }
         return summary.text();
+    }
+
+    private void sampled(String type, RecordedEvent event, List<RecordedFrame> frames) {
+        if (EXECUTION.equals(type)) {
+            executed(frames);
+        } else if (ALLOCATION.equals(type)) {
+            allocated(event, frames);
+        } else if (WAITS.contains(type)) {
+            String waiter = innermost(frames);
+            if (!OUTSIDE.equals(waiter)) {
+                long nanos = event.getDuration().toNanos();
+                waited += nanos;
+                waits.merge(waiter, nanos, Long::sum);
+            }
+        }
+    }
+
+    private static String innermost(List<RecordedFrame> frames) {
+        for (RecordedFrame frame : frames) {
+            if (engine(frame)) {
+                return name(frame);
+            }
+        }
+        return OUTSIDE;
     }
 
     private void executed(List<RecordedFrame> frames) {
@@ -78,14 +113,7 @@ final class ProfileSummary {
         long weight = event.getLong("weight");
         bytes += weight;
         allocated.merge(event.getClass("objectClass").getName(), weight, Long::sum);
-        String allocator = "(outside the engine)";
-        for (RecordedFrame frame : frames) {
-            if (engine(frame)) {
-                allocator = name(frame);
-                break;
-            }
-        }
-        allocators.merge(allocator, weight, Long::sum);
+        allocators.merge(innermost(frames), weight, Long::sum);
     }
 
     private static boolean engine(RecordedFrame frame) {
@@ -107,7 +135,7 @@ final class ProfileSummary {
                 return type.substring(0, type.lastIndexOf('.'));
             }
         }
-        return "(outside the engine)";
+        return OUTSIDE;
     }
 
     private String text() {
@@ -119,6 +147,11 @@ final class ProfileSummary {
         out.append("\nsampled allocation: ").append(bytes).append(" bytes\n");
         table(out, "allocation, by class", allocated, bytes);
         table(out, "allocation, by innermost engine method", allocators, bytes);
+        out.append("\nwaiting for a monitor or parked, inside the engine: ")
+                .append(waited / MILLISECOND)
+                .append(" ms over all threads\n");
+        table(out, "waiting, by innermost engine method", waits, waited);
+        out.append(String.format(Locale.ROOT, "%nfile forces: %d in %d ms%n", forces, forcing / MILLISECOND));
         return out.toString();
     }
 

@@ -16,6 +16,7 @@ enum Scenario {
     UPDATE,
     TRANSACTION,
     JDBC,
+    LARGE,
     INDEXES,
     VERSIONS,
     SPACE,
@@ -34,6 +35,7 @@ enum Scenario {
         runners.put(UPDATE, Workloads::update);
         runners.put(TRANSACTION, Workloads::transaction);
         runners.put(JDBC, Workloads::jdbc);
+        runners.put(LARGE, Workloads::large);
         runners.put(INDEXES, Structure::indexes);
         runners.put(VERSIONS, Structure::versions);
         runners.put(SPACE, Structure::space);

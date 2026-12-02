@@ -14,6 +14,8 @@ final class Workloads {
     private static final List<Integer> THREADS = List.of(1, 4);
     private static final List<Integer> COMMITTERS = List.of(1, 4, 16);
     private static final int LOADS = 3;
+    private static final int LARGE = 1_000_000;
+    private static final double MEBIBYTE = 1 << 20;
 
     private Workloads() {}
 
@@ -121,6 +123,24 @@ final class Workloads {
                 }
             }
         }
+        harness.delete(MAIN);
+    }
+
+    /** Random reads and writes of a table several times larger than the buffer pool. */
+    static void large(Harness harness, Report report) {
+        harness.delete(MAIN);
+        try (Database database = harness.open(MAIN, Durability.RELAXED)) {
+            Harness.execute(database, Harness.TABLE);
+            Harness.load(database, Harness.INSERT, LARGE, Harness::row);
+            String rows = LARGE + " rows, ";
+            for (int threads : THREADS) {
+                String label = label(rows + "point lookup by primary key", threads, Durability.RELAXED);
+                report.rate(label, harness.measure(label, threads, Works.lookups(database, LARGE)), "queries/s");
+            }
+            String label = label(rows + "update one row by primary key", 1, Durability.RELAXED);
+            report.rate(label, harness.measure(label, 1, Works.updates(database, LARGE)), "updates/s");
+        }
+        report.value(LARGE + " rows: data file", harness.dataSize(MAIN) / MEBIBYTE, "MiB");
         harness.delete(MAIN);
     }
 

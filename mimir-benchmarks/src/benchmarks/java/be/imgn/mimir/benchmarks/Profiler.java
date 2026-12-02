@@ -21,11 +21,15 @@ final class Profiler {
         this.directory = directory;
     }
 
-    /** Starts sampling where threads execute and what they allocate. */
+    /** Starts sampling where threads execute and what they allocate, and recording their waits and file forces. */
     void start() {
         Recording started = new Recording();
         started.enable(ProfileSummary.EXECUTION).withPeriod(PERIOD);
         started.enable(ProfileSummary.ALLOCATION);
+        for (String wait : ProfileSummary.WAITS) {
+            started.enable(wait).withoutThreshold();
+        }
+        started.enable(ProfileSummary.FORCE).withoutThreshold();
         started.start();
         recording = started;
     }

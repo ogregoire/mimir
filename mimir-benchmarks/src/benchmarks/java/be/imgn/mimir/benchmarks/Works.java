@@ -74,11 +74,16 @@ final class Works {
 
     /** Adds one to a random row, each in its own transaction. */
     static Harness.Work updates(Database database) {
+        return updates(database, ROWS);
+    }
+
+    /** Adds one to a random row among the first ones, each in its own transaction. */
+    static Harness.Work updates(Database database, int among) {
         return loop -> {
             try (Session session = database.connect();
                     PreparedQuery update = session.prepare(UPDATE)) {
-                loop.repeat(
-                        random -> expect(1, update.execute(random.nextInt(ROWS)).updateCount()));
+                loop.repeat(random ->
+                        expect(1, update.execute(random.nextInt(among)).updateCount()));
             }
         };
     }
