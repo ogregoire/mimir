@@ -26,6 +26,7 @@ final class ConflictHandler {
     private final Table table;
     private final RowRules rules;
     private final boolean skipAnyViolation;
+    private final @Nullable Index arbiter;
     private final @Nullable IndexScan lookup;
     private final int[] targets;
     private final Eval[] sources;
@@ -48,7 +49,8 @@ final class ConflictHandler {
         if (skipAnyViolation && !updates.isEmpty()) {
             throw new MimirException(SqlState.SYNTAX_ERROR, "ON CONFLICT DO UPDATE requires a conflict target");
         }
-        lookup = clause == null || skipAnyViolation ? null : lookup(table, arbiter(table, clause.columns()));
+        arbiter = clause == null || skipAnyViolation ? null : arbiter(table, clause.columns());
+        lookup = arbiter == null ? null : lookup(table, arbiter);
         Scope scope = Scope.of(table, table.name()).plusQualifiedOnly(Scope.of(table, EXCLUDED));
         ExprCompiler compiler = planner.compiler(scope);
         targets = new int[updates.size()];
@@ -70,17 +72,18 @@ final class ConflictHandler {
      * @return the row now stored, which is the updated one after a conflict, or null if nothing was written
      */
     Object @Nullable [] store(Object[] row, ExecContext context) {
-        Object[] values = context.params();
         IndexScan scan = lookup;
         if (scan != null) {
-            scan.open(context.withParams(row));
+            scan.open(context.seeingOwnCommand(row));
             Object[] existing = scan.next();
+            scan.close();
             if (existing != null) {
-                return targets.length == 0 ? null : update(scan.tid(), existing, row, values);
+                return targets.length == 0 ? null : update(scan.tid(), existing, row, context);
             }
+            requireUnseen(row, context);
         }
         try {
-            written.add(TableWriter.insert(table, row));
+            written.add(TableWriter.insert(table, row, context));
             return row;
         } catch (MimirException e) {
             if (skipAnyViolation && SqlState.UNIQUE_VIOLATION.equals(e.sqlState())) {
@@ -90,7 +93,8 @@ final class ConflictHandler {
         }
     }
 
-    private Object @Nullable [] update(long tid, Object[] existing, Object[] proposed, Object[] values) {
+    private Object @Nullable [] update(long tid, Object[] existing, Object[] proposed, ExecContext context) {
+        Object[] values = context.params();
         if (written.contains(tid)) {
             throw new MimirException(
                     SqlState.CARDINALITY_VIOLATION, "ON CONFLICT DO UPDATE command cannot affect row a second time");
@@ -106,8 +110,19 @@ final class ConflictHandler {
             updated[targets[i]] = sources[i].eval(both, values);
         }
         rules.apply(updated, values);
-        written.add(TableWriter.update(table, tid, existing, updated));
+        written.add(TableWriter.update(table, tid, updated, context));
         return updated;
+    }
+
+    /**
+     * Fails if a row with the arbiter key exists that the statement cannot see: it was committed after the snapshot was
+     * taken, so the statement must be run again or, under REPEATABLE READ, the transaction fails.
+     */
+    private void requireUnseen(Object[] row, ExecContext context) {
+        Index index = arbiter;
+        if (index != null && TableWriter.exists(table, index, row, context)) {
+            throw context.transaction().conflict();
+        }
     }
 
     /** Finds the unique index on exactly the given columns, in any order. */

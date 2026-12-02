@@ -17,6 +17,7 @@ import be.imgn.mimir.tx.Isolation;
 import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TxManager;
+import be.imgn.mimir.tx.WriteConflict;
 import be.imgn.mimir.type.Values;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -40,13 +41,14 @@ public final class Engine implements Database {
     private final BufferPool pool;
     private final Executor executor;
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
-    private final TxManager transactions = new TxManager(TxManager.FIRST_XID);
+    private final TxManager transactions;
     private volatile boolean closed;
 
-    private Engine(FilePageStore store, BufferPool pool, Executor executor) {
+    private Engine(FilePageStore store, BufferPool pool, Catalog catalog) {
         this.store = store;
         this.pool = pool;
-        this.executor = executor;
+        this.executor = new Executor(catalog);
+        this.transactions = new TxManager(catalog.nextXid(), catalog::reserveXids);
     }
 
     /**
@@ -66,7 +68,7 @@ public final class Engine implements Database {
         BufferPool pool = new BufferPool(store, DEFAULT_FRAMES, WriteBarrier.NONE);
         try {
             Catalog catalog = Catalog.open(pool, store.pageCount());
-            return new Engine(store, pool, new Executor(catalog));
+            return new Engine(store, pool, catalog);
         } catch (MimirException e) {
             store.close();
             throw e;
@@ -119,6 +121,9 @@ public final class Engine implements Database {
             Result result = new MaterializedResult(prepared.execute(new ExecContext(values, snapshot)));
             transaction.commit();
             return result;
+        } catch (WriteConflict e) {
+            throw new MimirException(
+                    SqlState.SERIALIZATION_FAILURE, "could not serialize access due to concurrent update", e);
         } finally {
             transaction.rollback();
             transaction.release(snapshot);

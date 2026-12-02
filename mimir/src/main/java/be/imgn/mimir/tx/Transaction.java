@@ -178,9 +178,44 @@ public final class Transaction {
         finish();
     }
 
+    /**
+     * Tells whether another transaction is in progress.
+     *
+     * @param other a transaction id found in a tuple header
+     * @return {@code true} if it is in progress, {@code false} if it has committed
+     */
+    public boolean inProgress(long other) {
+        return manager.inProgress(other);
+    }
+
+    /**
+     * Waits until another transaction has ended.
+     *
+     * @param other the id of the transaction to wait for
+     * @throws MimirException with SQLSTATE 40P01 if waiting would be a deadlock
+     */
+    public void awaitEnd(long other) {
+        manager.awaitEnd(this, other);
+    }
+
     /** Blocks until the transaction has ended. */
     void awaitEnd() throws InterruptedException {
         end.await();
+    }
+
+    /**
+     * Returns what to throw when the transaction meets a row that another transaction changed and committed after the
+     * snapshot in use was taken.
+     *
+     * @return a {@link WriteConflict} under READ COMMITTED, where the statement is run again; otherwise a
+     *     {@link MimirException} with SQLSTATE 40001
+     */
+    public RuntimeException conflict() {
+        if (isolation == Isolation.READ_COMMITTED) {
+            return new WriteConflict();
+        }
+        return new MimirException(
+                SqlState.SERIALIZATION_FAILURE, "could not serialize access due to concurrent update");
     }
 
     @Nullable

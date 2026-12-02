@@ -28,7 +28,7 @@ commit each:
 1. [x] `tx` core: `TxManager`, `Transaction` (undo log, savepoints, waits), `Snapshot`,
    `TupleHeader`.
 2. [x] `ExecContext` (parameters + snapshot) handed to `Operator.open`; one transaction per statement.
-3. [ ] Versioned rows under the existing lock: tuple header, visibility in scans, version-aware unique checks,
+3. [x] Versioned rows under the existing lock: tuple header, visibility in scans, version-aware unique checks,
    statement atomicity by undo, format version 2 (`nextXid` in the meta page).
 4. [ ] Concurrency: schema lock instead of the database lock, row-conflict waits, deadlock
    detection, statement restart under READ COMMITTED, rollback of open work on close.
@@ -66,8 +66,8 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 - Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
   correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not
   shown by `EXPLAIN`. No `ANY`/`ALL`/`SOME`, no row-valued `IN`.
-- Transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` parse but raise `0A000` until milestone 5;
-  a failing multi-row statement leaves its earlier rows in place.
+- Transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` parse but raise `0A000` until step 5 of
+  milestone 5. Old row versions and their index entries are never removed until vacuum exists.
 - Foreign keys are rejected (`0A000`). Identity counters are recomputed as `max(column)` after a
   reopen. DDL is not transactional; dropped tables and indexes do not free their pages.
 - Text ordering is by code point (PostgreSQL `C` collation); no other collations.
@@ -79,7 +79,6 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 - Storage: page checksums reserved but not computed; no free-space map; B+tree nodes never merge;
   dropped objects do not return their pages. To do with vacuum (milestone 5) or later.
 - Storage: nothing is logged yet; a crash can corrupt a file until milestone 6.
-- The MVCC tuple header was moved from milestone 2 to milestone 5: the heap stores opaque bytes.
 - `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 8.
 
 ## Open questions for the user

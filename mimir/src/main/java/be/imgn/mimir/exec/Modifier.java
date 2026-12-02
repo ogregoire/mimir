@@ -134,7 +134,7 @@ final class Modifier {
         synchronized (counter) {
             if (counter.get() == Table.IDENTITY_UNKNOWN) {
                 long[] max = {0};
-                TableWriter.scan(table, (tid, row) -> {
+                TableWriter.scan(table, (tid, row, live) -> {
                     if (row[column] instanceof Long value) {
                         max[0] = Math.max(max[0], value);
                     }
@@ -167,16 +167,19 @@ final class Modifier {
         Returning returning = new Returning(table, qualifier, update.returning(), params);
         Executor.requireParameters(params.count(), values);
         List<Match> matches = matches(table, qualifier, update.where(), condition, context);
+        long count = 0;
         for (Match match : matches) {
             Object[] row = match.row().clone();
             for (int i = 0; i < targets.length; i++) {
                 row[targets[i]] = sources[i].eval(match.row(), values);
             }
             rules.apply(row, values);
-            TableWriter.update(table, match.tid(), match.row(), row);
-            returning.add(row, values);
+            if (TableWriter.update(table, match.tid(), row, context) >= 0) {
+                count++;
+                returning.add(row, values);
+            }
         }
-        return returning.outcome(matches.size());
+        return returning.outcome(count);
     }
 
     static DataType unconstrained(DataType type) {
@@ -193,17 +196,20 @@ final class Modifier {
         Returning returning = new Returning(table, qualifier, delete.returning(), params);
         Executor.requireParameters(params.count(), values);
         List<Match> matches = matches(table, qualifier, delete.where(), condition, context);
+        long count = 0;
         for (Match match : matches) {
-            TableWriter.delete(table, match.tid(), match.row());
-            returning.add(match.row(), values);
+            if (TableWriter.delete(table, match.tid(), context)) {
+                count++;
+                returning.add(match.row(), values);
+            }
         }
-        return returning.outcome(matches.size());
+        return returning.outcome(count);
     }
 
     Outcome truncate(Statement.Truncate truncate, ExecContext context) {
         Table table = catalog.requireTable(truncate.table());
         for (Match match : matches(table, table.name(), null, null, context)) {
-            TableWriter.delete(table, match.tid(), match.row());
+            TableWriter.delete(table, match.tid(), context);
         }
         table.identity().set(Table.IDENTITY_UNKNOWN);
         return Outcome.count(0);

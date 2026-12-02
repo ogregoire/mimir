@@ -14,6 +14,7 @@ import be.imgn.mimir.storage.HeapCursor;
 import be.imgn.mimir.storage.HeapFile;
 import be.imgn.mimir.storage.Mem;
 import be.imgn.mimir.storage.Page;
+import be.imgn.mimir.tx.TxManager;
 import be.imgn.mimir.type.RowCodec;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -37,10 +38,11 @@ public final class Catalog {
     public static final String DEFAULT_SCHEMA = "public";
 
     private static final long MAGIC = 0x014244_52494D494DL;
-    private static final int FORMAT_VERSION = 1;
+    private static final int FORMAT_VERSION = 2;
     private static final long MAGIC_OFFSET = Page.HEADER_SIZE;
     private static final long VERSION_OFFSET = MAGIC_OFFSET + Long.BYTES;
     private static final long HEAD_OFFSET = VERSION_OFFSET + Long.BYTES;
+    private static final long NEXT_XID_OFFSET = HEAD_OFFSET + Long.BYTES;
     private static final String KIND_TABLE = "table";
     private static final String KIND_INDEX = "index";
     private static final int ROW_KIND = 0;
@@ -55,10 +57,12 @@ public final class Catalog {
     private final Map<String, Table> tables = new ConcurrentHashMap<>();
     private final Map<String, Index> indexes = new ConcurrentHashMap<>();
     private final AtomicLong generation = new AtomicLong();
+    private final long nextXid;
 
-    private Catalog(BufferPool pool, HeapFile heap) {
+    private Catalog(BufferPool pool, HeapFile heap, long nextXid) {
         this.pool = pool;
         this.heap = heap;
+        this.nextXid = nextXid;
     }
 
     /**
@@ -77,11 +81,13 @@ public final class Catalog {
         long magic;
         int version;
         long head;
+        long nextXid;
         meta.lockShared();
         try {
             magic = meta.data().get(Mem.LONG, MAGIC_OFFSET);
             version = meta.data().get(Mem.INT, VERSION_OFFSET);
             head = meta.data().get(Mem.LONG, HEAD_OFFSET);
+            nextXid = meta.data().get(Mem.LONG, NEXT_XID_OFFSET);
         } finally {
             meta.unlockShared();
             meta.unpin();
@@ -92,7 +98,7 @@ public final class Catalog {
         if (version != FORMAT_VERSION) {
             throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "unsupported database format version " + version);
         }
-        Catalog catalog = new Catalog(pool, HeapFile.open(pool, head));
+        Catalog catalog = new Catalog(pool, HeapFile.open(pool, head), nextXid);
         catalog.load();
         return catalog;
     }
@@ -213,6 +219,32 @@ public final class Catalog {
     }
 
     /**
+     * Returns the first transaction id not used when the database was last running.
+     *
+     * @return the id to hand out first; every row version stored before has a lower one
+     */
+    public long nextXid() {
+        return nextXid;
+    }
+
+    /**
+     * Records in the meta page that transaction ids below a limit may now be in use.
+     *
+     * @param limit the id to start from when the database is next opened
+     */
+    public void reserveXids(long limit) {
+        Frame meta = pool.pin(0);
+        meta.lockExclusive();
+        try {
+            meta.data().set(Mem.LONG, NEXT_XID_OFFSET, limit);
+            meta.markDirty();
+        } finally {
+            meta.unlockExclusive();
+            meta.unpin();
+        }
+    }
+
+    /**
      * Returns a number that changes whenever a table or an index is created or dropped, so that what was derived from
      * the catalog can be told to be out of date.
      *
@@ -246,9 +278,10 @@ public final class Catalog {
             meta.data().set(Mem.LONG, MAGIC_OFFSET, MAGIC);
             meta.data().set(Mem.INT, VERSION_OFFSET, FORMAT_VERSION);
             meta.data().set(Mem.LONG, HEAD_OFFSET, heap.headPage());
+            meta.data().set(Mem.LONG, NEXT_XID_OFFSET, TxManager.FIRST_XID);
             meta.markDirty();
             meta.unlockExclusive();
-            return new Catalog(pool, heap);
+            return new Catalog(pool, heap, TxManager.FIRST_XID);
         } finally {
             meta.unpin();
         }

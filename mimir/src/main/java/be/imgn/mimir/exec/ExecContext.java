@@ -47,8 +47,11 @@ public final class ExecContext {
         return snapshot.owner();
     }
 
-    /** Returns the same context with other values in place of the parameters. */
-    ExecContext withParams(Object[] values) {
-        return new ExecContext(values, snapshot);
+    /**
+     * Returns a context with other values in place of the parameters, whose view includes what the current command has
+     * written so far.
+     */
+    ExecContext seeingOwnCommand(Object[] values) {
+        return new ExecContext(values, snapshot.includingOwnCommand());
     }
 }

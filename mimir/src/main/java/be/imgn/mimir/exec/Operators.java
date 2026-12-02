@@ -3,7 +3,7 @@ package be.imgn.mimir.exec;
 import be.imgn.mimir.catalog.Table;
 import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.storage.HeapCursor;
-import be.imgn.mimir.type.RowCodec;
+import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.type.Values;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +31,7 @@ final class Operators {
     static final class SeqScan implements RowSource {
         private final Table table;
         private @Nullable HeapCursor cursor;
+        private @Nullable Snapshot snapshot;
 
         SeqScan(Table table) {
             this.table = table;
@@ -39,15 +40,19 @@ final class Operators {
         @Override
         public void open(ExecContext context) {
             cursor = table.heap().cursor();
+            snapshot = context.snapshot();
         }
 
         @Override
         public Object @Nullable [] next() {
             HeapCursor scan = cursor;
-            if (scan == null || !scan.next()) {
-                return null;
+            Snapshot view = snapshot;
+            while (scan != null && view != null && scan.next()) {
+                if (view.sees(scan.page(), scan.offset())) {
+                    return TableWriter.decode(table, scan.page(), scan.offset(), scan.length());
+                }
             }
-            return RowCodec.decode(scan.page(), scan.offset(), scan.length(), table.types());
+            return null;
         }
 
         @Override

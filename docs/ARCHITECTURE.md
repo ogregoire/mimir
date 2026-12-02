@@ -21,7 +21,7 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | `.exec.kernel` | `Kernels` batch primitives: `ScalarKernels` and `VectorKernels`. |
 | `.type` | Exists: `Values` (runtime representation), `Casts`, `RowCodec` (stored rows), `KeyCodec` (byte-comparable index keys). |
 | `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
-| `.tx` | MVCC (PostgreSQL-style `xmin`/`xmax`), snapshots, isolation, vacuum. |
+| `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions). Vacuum is planned. |
 | `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file, B+tree (exist); free-space map (planned). |
 | `.wal` | `Wal` SPI, redo log, group commit, checkpoints, recovery. |
 
@@ -55,7 +55,7 @@ JDBC URL scheme: `jdbc:mimir:file:<path>` (now); `jdbc:mimir:mem:<name>` and
 
 ## On-disk formats
 
-Format version: **1 (unreleased, may still change without migration)**. All integers are
+Format version: **2 (unreleased, may still change without migration)**. All integers are
 little-endian (`storage.Mem`). Pages are 8192 bytes (`PageStore.PAGE_SIZE`).
 
 ### Page (`storage.Page`) — implemented
@@ -98,7 +98,8 @@ ascending inserts fill pages completely. Empty nodes are not merged or freed yet
 ### Meta page and catalog (`catalog.Catalog`) — implemented
 
 Page 0 is the meta page (type 4). After the page header: magic `MIMIRDB\x01` (8 bytes), format
-version (4 bytes, padded to 8), head page of the catalog heap (8 bytes). The catalog heap holds one
+version (4 bytes, padded to 8), head page of the catalog heap (8 bytes), and the transaction id to
+start from when the database is next opened (8 bytes; raised ahead of use, 4096 ids at a time). The catalog heap holds one
 row per object, encoded with `RowCodec` as `(kind TEXT, name TEXT, root BIGINT, sql TEXT)`: kind is
 `table` or `index`, root is the heap head or B+tree root, and sql is the `CREATE` statement, parsed
 again when the database is opened. Indexes implied by `PRIMARY KEY`/`UNIQUE` are stored as
@@ -110,7 +111,20 @@ Null bitmap (one bit per column, set = null), then the non-null fields in column
 `BOOLEAN` 1 byte; `SMALLINT` 2; `INTEGER` 4; `BIGINT` 8; `REAL` 4; `DOUBLE` 8; `DATE` 4 (epoch day);
 `TIME` 8 (nanosecond of day); `TIMESTAMP`/`TIMESTAMPTZ` 8 (microseconds since the epoch, UTC);
 `UUID` 16; `TEXT`/`BYTEA` 4-byte length + bytes; `NUMERIC` 4-byte scale + 4-byte length + unscaled
-two's-complement bytes. The transaction layer will put its tuple header in front.
+two's-complement bytes. Table rows are stored behind a tuple header; catalog rows have none.
+
+### Tuple header (`tx.TupleHeader`) — implemented
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | `xmin`: the transaction that created the version |
+| 8 | 8 | `xmax`: the transaction that deleted or replaced it, 0 if none |
+| 16 | 4 | `cmin`: the command of `xmin` that created it |
+| 20 | 4 | `cmax`: the command of `xmax` that deleted it |
+
+An update marks the old version and stores a new one under a new tuple id, with a new entry in
+every index. No commit log exists: a transaction that rolls back removes its versions and clears
+its marks, so an id that is not in progress — every id found after a reopen — is committed.
 
 ### Index entry (`type.KeyCodec`) — implemented
 
@@ -124,7 +138,6 @@ id, and the value is the tuple id, so equal keys can coexist; uniqueness is chec
 
 ### Not yet defined
 
-- Tuple header (`xmin`, `xmax`, flags, null bitmap) — with transactions.
 - WAL record format — with durability.
 
 ## Concurrency in the storage layer — implemented

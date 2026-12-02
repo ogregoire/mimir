@@ -27,7 +27,7 @@ public final class Executor {
             Map.entry(Statement.Truncate.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.CreateTable.class, (x, s, sql, p) -> x.createTable((Statement.CreateTable) s, sql)),
             Map.entry(Statement.DropTable.class, (x, s, sql, p) -> x.dropTable((Statement.DropTable) s)),
-            Map.entry(Statement.CreateIndex.class, (x, s, sql, p) -> x.createIndex((Statement.CreateIndex) s)),
+            Map.entry(Statement.CreateIndex.class, (x, s, sql, c) -> x.createIndex((Statement.CreateIndex) s, c)),
             Map.entry(Statement.DropIndex.class, (x, s, sql, p) -> x.dropIndex((Statement.DropIndex) s)),
             Map.entry(Statement.Explain.class, (x, s, sql, p) -> x.explain((Statement.Explain) s)));
 
@@ -129,7 +129,7 @@ public final class Executor {
         return Outcome.count(0);
     }
 
-    private Outcome createIndex(Statement.CreateIndex create) {
+    private Outcome createIndex(Statement.CreateIndex create, ExecContext context) {
         Table table = catalog.requireTable(create.table());
         int[] columns = new int[create.columns().size()];
         boolean[] descending = new boolean[columns.length];
@@ -150,7 +150,7 @@ public final class Executor {
         }
         Index index = catalog.createIndex(name, table, columns, descending, create.unique());
         try {
-            TableWriter.scan(table, (tid, row) -> TableWriter.index(table, index, row, tid));
+            TableWriter.scan(table, (tid, row, live) -> TableWriter.index(table, index, row, tid, live, context));
         } catch (MimirException e) {
             catalog.dropIndex(index);
             throw e;

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 class TxManagerTest {
 
-    private final TxManager manager = new TxManager(TxManager.FIRST_XID);
+    private final TxManager manager = new TxManager(TxManager.FIRST_XID, limit -> {});
 
     private static MemorySegment version(long xmin, int cmin, long xmax, int cmax) {
         MemorySegment tuple = MemorySegment.ofArray(new byte[TupleHeader.SIZE + 4]);

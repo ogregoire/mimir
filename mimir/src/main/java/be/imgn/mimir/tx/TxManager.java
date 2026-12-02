@@ -19,18 +19,25 @@ public final class TxManager {
     /** The first transaction id of a new database. */
     public static final long FIRST_XID = 1L;
 
+    private static final long RESERVED_AT_ONCE = 4096;
+
     private final Object lock = new Object();
     private final TreeMap<Long, Transaction> active = new TreeMap<>();
     private final IdentityHashMap<Snapshot, Integer> pins = new IdentityHashMap<>();
+    private final XidReservation reservation;
     private long next;
+    private long reserved;
 
     /**
      * Creates a manager.
      *
      * @param next the first transaction id to hand out; every lower id counts as committed
+     * @param reservation records ahead of use which ids may have been handed out
      */
-    public TxManager(long next) {
+    public TxManager(long next, XidReservation reservation) {
         this.next = next;
+        this.reserved = next;
+        this.reservation = reservation;
     }
 
     /**
@@ -165,6 +172,10 @@ public final class TxManager {
 
     long assign(Transaction transaction) {
         synchronized (lock) {
+            if (next >= reserved) {
+                reserved = next + RESERVED_AT_ONCE;
+                reservation.reserve(reserved);
+            }
             long xid = next++;
             active.put(xid, transaction);
             transaction.assigned(xid);

@@ -1,0 +1,163 @@
+# Row versions: a failing statement leaves nothing behind, old versions stay out of sight.
+
+statement ok
+CREATE TABLE acct (id INT PRIMARY KEY, owner TEXT UNIQUE, balance INT NOT NULL CHECK (balance >= 0))
+
+statement count 3
+INSERT INTO acct VALUES (1, 'ann', 10), (2, 'bob', 20), (3, 'cy', 30)
+
+# A statement that fails part-way is undone as a whole.
+
+statement error 23505
+INSERT INTO acct VALUES (4, 'di', 40), (5, 'ed', 50), (1, 'dup', 0)
+
+statement error 23505
+INSERT INTO acct VALUES (4, 'di', 40), (5, 'bob', 50)
+
+statement error 23514
+UPDATE acct SET balance = balance - 15
+
+statement error 23505
+UPDATE acct SET owner = 'cy' WHERE id < 3
+
+statement error 23502
+UPDATE acct SET balance = CASE WHEN id = 3 THEN NULL ELSE balance + 1 END
+
+statement error 22012
+DELETE FROM acct WHERE 10 / (id - 3) > 0 RETURNING id
+
+query
+SELECT id, owner, balance FROM acct ORDER BY id
+----
+1|ann|10
+2|bob|20
+3|cy|30
+
+statement count 2
+INSERT INTO acct VALUES (4, 'di', 40), (5, 'ed', 50)
+
+# Updates keep, swap and reuse unique keys.
+
+statement count 5
+UPDATE acct SET balance = balance + 1
+
+statement count 5
+UPDATE acct SET id = id + 5
+
+statement count 5
+UPDATE acct SET id = id - 5, balance = balance + 1
+
+statement count 1
+DELETE FROM acct WHERE id = 5
+
+statement count 1
+INSERT INTO acct VALUES (5, 'ed', 0)
+
+query
+EXPLAIN SELECT balance FROM acct WHERE id = 5
+----
+Project (1 columns)
+  Filter
+    Index Scan using acct_pkey on acct (1 key columns)
+
+query
+SELECT balance FROM acct WHERE id = 5
+----
+0
+
+query
+SELECT owner FROM acct WHERE owner >= 'a' ORDER BY owner
+----
+ann
+bob
+cy
+di
+ed
+
+query
+SELECT id, balance FROM acct ORDER BY id
+----
+1|12
+2|22
+3|32
+4|42
+5|0
+
+query
+SELECT count(*), sum(balance) FROM acct a WHERE EXISTS (SELECT 1 FROM acct b WHERE b.id = a.id)
+----
+5|108
+
+# An index built later covers old versions without mistaking them for duplicates.
+
+statement ok
+CREATE UNIQUE INDEX acct_balance ON acct (balance)
+
+query
+SELECT id FROM acct WHERE balance = 12
+----
+1
+
+statement error 23505
+UPDATE acct SET balance = 12 WHERE id = 2
+
+statement count 1
+UPDATE acct SET balance = 52 WHERE id = 5
+
+statement count 1
+UPDATE acct SET balance = 0 WHERE id = 5
+
+statement ok
+DROP INDEX acct_balance
+
+statement count 1
+UPDATE acct SET balance = 12 WHERE id = 2
+
+statement error 23505
+CREATE UNIQUE INDEX acct_balance ON acct (balance)
+
+statement ok
+CREATE INDEX acct_balance ON acct (balance)
+
+query
+SELECT id FROM acct WHERE balance = 12 ORDER BY id
+----
+1
+2
+
+# ON CONFLICT sees the rows of its own statement and the newest versions.
+
+statement count 2
+INSERT INTO acct VALUES (1, 'x', 1), (6, 'fay', 60) ON CONFLICT (id) DO UPDATE SET balance = acct.balance + excluded.balance
+
+statement error 21000
+INSERT INTO acct VALUES (7, 'gus', 1), (7, 'hal', 2) ON CONFLICT (id) DO UPDATE SET balance = 0
+
+statement count 1
+INSERT INTO acct VALUES (7, 'gus', 1), (7, 'hal', 2) ON CONFLICT (id) DO NOTHING
+
+statement ok
+TRUNCATE acct
+
+statement count 1
+INSERT INTO acct VALUES (1, 'ann', 1)
+
+reopen
+
+query
+SELECT id, owner, balance FROM acct
+----
+1|ann|1
+
+statement count 1
+UPDATE acct SET balance = 2
+
+statement error 23505
+INSERT INTO acct VALUES (1, 'zed', 0)
+
+reopen
+
+query
+SELECT id, owner, balance FROM acct WHERE id = 1
+----
+1|ann|2

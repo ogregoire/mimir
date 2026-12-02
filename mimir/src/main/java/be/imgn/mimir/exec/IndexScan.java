@@ -4,8 +4,8 @@ import be.imgn.mimir.DataType;
 import be.imgn.mimir.catalog.Index;
 import be.imgn.mimir.catalog.Table;
 import be.imgn.mimir.storage.BTreeCursor;
+import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.type.KeyCodec;
-import be.imgn.mimir.type.RowCodec;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
@@ -32,6 +32,7 @@ final class IndexScan implements RowSource {
     private byte[] stop = new byte[0];
     private long tid = -1;
     private Object @Nullable [] row;
+    private @Nullable Snapshot snapshot;
 
     /**
      * Creates a scan.
@@ -60,6 +61,7 @@ final class IndexScan implements RowSource {
     @Override
     public void open(ExecContext context) {
         Object[] params = context.params();
+        snapshot = context.snapshot();
         cursor = null;
         Object[] values = new Object[prefix.length + 1];
         for (int i = 0; i < prefix.length; i++) {
@@ -86,11 +88,9 @@ final class IndexScan implements RowSource {
                 return null;
             }
             tid = scan.value();
-            row = null;
-            table.heap()
-                    .read(tid, (page, offset, length) -> row = RowCodec.decode(page, offset, length, table.types()));
-            if (row != null) {
-                return row;
+            Object[] found = visible(tid);
+            if (found != null && matches(scan, found)) {
+                return found;
             }
         }
         return null;
@@ -100,6 +100,7 @@ final class IndexScan implements RowSource {
     public void close() {
         cursor = null;
         row = null;
+        snapshot = null;
     }
 
     @Override
@@ -120,6 +121,23 @@ final class IndexScan implements RowSource {
                 .append(" key columns")
                 .append(range)
                 .append(")\n");
+    }
+
+    /** Reads the version under an identifier if the snapshot sees it. */
+    private Object @Nullable [] visible(long version) {
+        Snapshot view = snapshot;
+        row = null;
+        table.heap().read(version, (page, offset, length) -> {
+            if (view != null && view.sees(page, offset)) {
+                row = TableWriter.decode(table, page, offset, length);
+            }
+        });
+        return row;
+    }
+
+    /** Whether a row still has the key of its index entry: the slot may have been given to another row since. */
+    private boolean matches(BTreeCursor scan, Object[] found) {
+        return TableWriter.hasKey(scan, MemorySegment.ofArray(TableWriter.key(table, index, found)));
     }
 
     /** Encodes the prefix, extended by a bound when there is one; null if the bound is null. */
