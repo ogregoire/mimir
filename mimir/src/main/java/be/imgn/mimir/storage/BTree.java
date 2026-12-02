@@ -216,6 +216,8 @@ public final class BTree {
 
     private boolean insertWithSplits(MemorySegment key, long value) {
         ArrayDeque<Frame> path = new ArrayDeque<>();
+        ChangeGroup group = new ChangeGroup(pool);
+        boolean done = false;
         try {
             Frame frame = lockExclusive(root, path);
             while (Page.type(frame.data()) != Page.TYPE_LEAF) {
@@ -225,10 +227,18 @@ public final class BTree {
             if (Node.search(frame.data(), key) >= 0) {
                 return false;
             }
-            propagate(path, key, value);
+            path.forEach(group::add);
+            propagate(path, group, key, value);
+            done = true;
             return true;
         } finally {
-            release(path);
+            if (group.isEmpty()) {
+                release(path);
+            } else if (done) {
+                group.commit(null);
+            } else {
+                group.abort();
+            }
         }
     }
 
@@ -253,7 +263,7 @@ public final class BTree {
     }
 
     /** Inserts a cell into the last node of the path, splitting upwards as far as needed. */
-    private void propagate(ArrayDeque<Frame> path, MemorySegment key, long value) {
+    private void propagate(ArrayDeque<Frame> path, ChangeGroup group, MemorySegment key, long value) {
         MemorySegment pendingKey = key;
         long pendingValue = value;
         while (true) {
@@ -264,57 +274,50 @@ public final class BTree {
                 return;
             }
             if (path.size() == 1) {
-                splitRoot(frame, pendingKey, pendingValue);
+                splitRoot(frame, group, pendingKey, pendingValue);
                 return;
             }
-            Split split = split(frame, pendingKey, pendingValue);
+            Split split = split(frame, group, pendingKey, pendingValue);
             pendingKey = split.separator();
             pendingValue = split.right();
             path.removeLast();
-            frame.unlockExclusive();
-            frame.unpin();
         }
     }
 
     /** Moves the root's content to a new node, splits that, and makes the root their parent. */
-    private void splitRoot(Frame rootFrame, MemorySegment key, long value) {
+    private void splitRoot(Frame rootFrame, ChangeGroup group, MemorySegment key, long value) {
         Frame left = pool.allocate();
         left.lockExclusive();
-        try {
-            MemorySegment rootPage = rootFrame.data();
-            left.data().copyFrom(rootPage);
-            left.markDirty();
-            Split split = split(left, key, value);
-            int level = Page.level(rootPage);
-            Page.init(rootPage, Page.TYPE_INNER);
-            Page.level(rootPage, level + 1);
-            Page.aux(rootPage, left.pageId());
-            Node.insertAt(rootPage, 0, split.separator(), split.right());
-        } finally {
-            left.unlockExclusive();
-            left.unpin();
-        }
+        group.add(left);
+        MemorySegment rootPage = rootFrame.data();
+        left.data().copyFrom(rootPage);
+        left.markDirty();
+        Split split = split(left, group, key, value);
+        int level = Page.level(rootPage);
+        Page.init(rootPage, Page.TYPE_INNER);
+        Page.level(rootPage, level + 1);
+        Page.aux(rootPage, left.pageId());
+        Node.insertAt(rootPage, 0, split.separator(), split.right());
     }
 
-    /** Splits a full node around a pending cell, which ends up in one of the halves. */
-    private Split split(Frame leftFrame, MemorySegment key, long value) {
+    /**
+     * Splits a full node around a pending cell, which ends up in one of the halves. The new node joins the group of the
+     * operation: it stays latched until the whole split is journaled.
+     */
+    private Split split(Frame leftFrame, ChangeGroup group, MemorySegment key, long value) {
         Frame rightFrame = pool.allocate();
         rightFrame.lockExclusive();
-        try {
-            MemorySegment left = leftFrame.data();
-            MemorySegment right = rightFrame.data();
-            Page.init(right, Page.type(left));
-            Page.level(right, Page.level(left));
-            MemorySegment separator = Page.type(left) == Page.TYPE_LEAF
-                    ? splitLeaf(left, right, rightFrame.pageId(), key, value)
-                    : splitInner(left, right, key, value);
-            leftFrame.markDirty();
-            rightFrame.markDirty();
-            return new Split(separator, rightFrame.pageId());
-        } finally {
-            rightFrame.unlockExclusive();
-            rightFrame.unpin();
-        }
+        group.add(rightFrame);
+        MemorySegment left = leftFrame.data();
+        MemorySegment right = rightFrame.data();
+        Page.init(right, Page.type(left));
+        Page.level(right, Page.level(left));
+        MemorySegment separator = Page.type(left) == Page.TYPE_LEAF
+                ? splitLeaf(left, right, rightFrame.pageId(), key, value)
+                : splitInner(left, right, key, value);
+        leftFrame.markDirty();
+        rightFrame.markDirty();
+        return new Split(separator, rightFrame.pageId());
     }
 
     private static MemorySegment splitLeaf(

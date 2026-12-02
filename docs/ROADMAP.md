@@ -31,10 +31,10 @@ page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commi
    being read.
 2. [x] `wal` core: `Wal` SPI and `FileWal` (16 MB segments, CRC-framed records, written/forced
    watermarks, group commit, torn tails).
-3. [ ] Page journal: every exclusive latch section logs the bytes it changed (a full page image
+3. [x] Page journal: every exclusive latch section logs the bytes it changed (a full page image
    for the first change after a checkpoint) and stamps the page LSN; the write barrier forces
    the log first (WAL before data).
-4. [ ] Atomic groups for B+tree splits and file creation; heap tail repair on open.
+4. [x] Atomic groups for B+tree splits and file creation; heap tail repair on open.
 5. [ ] Undo as data, stored in the same log record as the change it undoes; compensation
    records; `COMMIT`/`ABORT`; commit waits for the log.
 6. [ ] DDL undo: a crash in the middle of `CREATE`/`DROP` leaves the catalog as before.
@@ -44,7 +44,7 @@ page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commi
    (default) or `RELAXED`.
 9. [ ] Docs: ADR 0011, `ARCHITECTURE.md`.
 
-Until step 7 the log is written but never read: it is reset at every open.
+Until step 7 the log is written but never read: its old segments are dropped at every open.
 
 ## Milestone 5 as delivered
 

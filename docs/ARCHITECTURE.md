@@ -23,7 +23,7 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
 | `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions). |
 | `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file with an in-memory list of pages to refill, B+tree (exist). |
-| `.wal` | Exists: `Wal` SPI, `FileWal` (segments, CRC-framed records, group commit). Planned: page journal, checkpoints, recovery. |
+| `.wal` | Exists: `Wal` SPI, `FileWal` (segments, CRC-framed records, group commit), `PageLog` (page change records; write barrier). Planned: checkpoints, recovery. |
 
 Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, `type`, `storage`; `tx` and `wal` will sit between `exec` and `storage`.
 
@@ -174,6 +174,16 @@ whose length or checksum is wrong; on open, everything after that point is cut o
 - `BufferPool`: lock-striped page table, clock eviction with second chance. A page is pinned while
   used; pin count -1 marks a frame being evicted. A dirty victim is written before it is unmapped.
 - Each `Frame` has a `StampedLock` latch. Pinning does not protect content; latches do.
+- Page changes are journaled at the latch (`storage.PageJournal`, implemented by `wal.PageLog`):
+  taking a frame's exclusive latch keeps a copy of the page, and releasing it after `markDirty`
+  logs the byte ranges that differ — the whole page for its first change since the redo position
+  — and stores the record's LSN in the page, all before the latch is released. The order of the
+  records of a page is therefore the order of its changes. A page is only written after the log
+  is forced up to its LSN (`WriteBarrier`).
+- An operation that changes several pages which must not be replayed separately collects them in
+  a `storage.ChangeGroup`: they stay latched until one record with all their changes is logged, or
+  get their old content back if the operation fails. B+tree splits do; extending a heap does not
+  need to (`HeapFile.open` follows the chain past a stale tail pointer).
 - `BTree`: latch coupling from the root, shared on inner nodes. An insert into a full leaf restarts
   with exclusive latches top-down, releasing ancestors once a node has room for one more maximal cell.
 - `HeapCursor` / `BTreeCursor` copy one page under a shared latch and iterate the private copy, so

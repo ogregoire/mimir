@@ -12,13 +12,14 @@ import be.imgn.mimir.exec.Prepared;
 import be.imgn.mimir.sql.parse.SqlParser;
 import be.imgn.mimir.storage.BufferPool;
 import be.imgn.mimir.storage.FilePageStore;
-import be.imgn.mimir.storage.WriteBarrier;
 import be.imgn.mimir.tx.Isolation;
 import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TxManager;
 import be.imgn.mimir.tx.WriteConflict;
 import be.imgn.mimir.type.Values;
+import be.imgn.mimir.wal.FileWal;
+import be.imgn.mimir.wal.PageLog;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,12 +43,14 @@ public final class Engine implements Database {
     static final int MAX_RESTARTS = 1000;
 
     private static final String DATA_FILE = "data.mimir";
+    private static final String LOG_DIRECTORY = "wal";
     private static final int DEFAULT_FRAMES = 4096;
     private static final String SCHEMA_LOCK_TIMEOUT = "mimir.schemaLockTimeoutMillis";
     private static final long DEFAULT_TIMEOUT = 10_000;
 
     private final FilePageStore store;
     private final BufferPool pool;
+    private final FileWal wal;
     private final Executor executor;
     private final StampedLock schema = new StampedLock();
     private final TxManager transactions;
@@ -56,7 +59,8 @@ public final class Engine implements Database {
     private volatile boolean closed;
     private boolean flushed;
 
-    private Engine(FilePageStore store, BufferPool pool, Catalog catalog) {
+    private Engine(FilePageStore store, BufferPool pool, Catalog catalog, FileWal wal) {
+        this.wal = wal;
         this.store = store;
         this.pool = pool;
         this.transactions = new TxManager(catalog.nextXid(), catalog::reserveXids);
@@ -77,10 +81,14 @@ public final class Engine implements Database {
             throw new MimirException(SqlState.IO_ERROR, "cannot create database directory " + directory, e);
         }
         FilePageStore store = FilePageStore.open(directory.resolve(DATA_FILE));
-        BufferPool pool = new BufferPool(store, DEFAULT_FRAMES, WriteBarrier.NONE);
         try {
+            FileWal wal = FileWal.open(directory.resolve(LOG_DIRECTORY), FileWal.SEGMENT_SIZE);
+            wal.discardBefore(wal.end());
+            PageLog pageLog = new PageLog(wal);
+            BufferPool pool = new BufferPool(store, DEFAULT_FRAMES, pageLog);
+            pool.journal(pageLog);
             Catalog catalog = Catalog.open(pool, store.pageCount());
-            return new Engine(store, pool, catalog);
+            return new Engine(store, pool, catalog, wal);
         } catch (MimirException e) {
             store.close();
             throw e;
@@ -110,6 +118,7 @@ public final class Engine implements Database {
             if (!flushed) {
                 flushed = true;
                 pool.close();
+                wal.close();
                 store.close();
             }
         } finally {

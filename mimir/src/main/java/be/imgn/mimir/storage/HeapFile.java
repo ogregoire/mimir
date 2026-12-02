@@ -64,9 +64,28 @@ public final class HeapFile {
             if (type != Page.TYPE_HEAP) {
                 throw new MimirException(SqlState.DATA_CORRUPTED, "page " + head + " is not a heap page");
             }
-            return new HeapFile(pool, head, tail == Page.NO_LINK ? head : tail);
+            return new HeapFile(pool, head, lastPage(pool, tail == Page.NO_LINK ? head : tail));
         } finally {
             frame.unpin();
+        }
+    }
+
+    /**
+     * Follows the chain from the recorded tail to its real end: after a crash the record that moved the tail pointer
+     * may be missing while the page it would point to is linked already.
+     */
+    private static long lastPage(BufferPool pool, long from) {
+        long page = from;
+        while (true) {
+            Frame frame = pool.pin(page);
+            frame.lockShared();
+            long next = Page.link(frame.data());
+            frame.unlockShared();
+            frame.unpin();
+            if (next == Page.NO_LINK) {
+                return page;
+            }
+            page = next;
         }
     }
 

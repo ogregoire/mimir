@@ -1,9 +1,12 @@
 package be.imgn.mimir.storage;
 
 import java.lang.foreign.MemorySegment;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.StampedLock;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A slot of the buffer pool holding one page in memory.
@@ -18,6 +21,7 @@ public final class Frame {
 
     private static final int EVICTING = -1;
 
+    private final BufferPool pool;
     private final int index;
     private final MemorySegment data;
     private final StampedLock latch = new StampedLock();
@@ -25,8 +29,12 @@ public final class Frame {
     private final AtomicBoolean dirty = new AtomicBoolean();
     private volatile long pageId = NO_PAGE;
     private volatile boolean referenced;
+    private @Nullable MemorySegment before;
+    private byte @Nullable [] note;
+    private boolean modified;
 
-    Frame(int index, MemorySegment data) {
+    Frame(BufferPool pool, int index, MemorySegment data) {
+        this.pool = pool;
         this.index = index;
         this.data = data;
     }
@@ -62,10 +70,72 @@ public final class Frame {
     /** Acquires the latch in exclusive mode. */
     public void lockExclusive() {
         latch.asWriteLock().lock();
+        modified = false;
+        if (pool.journaling()) {
+            keepBefore();
+        }
     }
 
     /** Releases the exclusive latch held by the caller. */
     public void unlockExclusive() {
+        try {
+            if (modified) {
+                pool.record(List.of(this), note);
+            }
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Returns the content the page had when the exclusive latch was taken.
+     *
+     * @return the before-image; only while the frame is latched exclusively and changes are journaled
+     */
+    public MemorySegment before() {
+        return Objects.requireNonNull(before, "no before-image is kept for this frame");
+    }
+
+    /**
+     * Attaches opaque information to the change being made under the exclusive latch; it is journaled with it.
+     *
+     * @param information the note, or null for none
+     */
+    public void note(byte @Nullable [] information) {
+        note = information;
+    }
+
+    /** Copies the page aside so that the change about to be made can be journaled or taken back. */
+    void keepBefore() {
+        if (before == null) {
+            MemorySegment copy = pool.takeBuffer();
+            copy.copyFrom(data);
+            before = copy;
+        }
+    }
+
+    boolean isModified() {
+        return modified;
+    }
+
+    /** Gives the page back the content it had when the exclusive latch was taken. */
+    void restore() {
+        MemorySegment copy = before;
+        if (copy != null && modified) {
+            data.copyFrom(copy);
+            modified = false;
+        }
+    }
+
+    /** Releases the exclusive latch without journaling. */
+    void release() {
+        MemorySegment copy = before;
+        before = null;
+        note = null;
+        modified = false;
+        if (copy != null) {
+            pool.giveBuffer(copy);
+        }
         latch.tryUnlockWrite();
     }
 
@@ -91,6 +161,7 @@ public final class Frame {
     /** Records that the content was changed and must be written back before eviction. */
     public void markDirty() {
         dirty.set(true);
+        modified = true;
     }
 
     /** Releases one pin. The frame must not be used afterwards. */
@@ -149,7 +220,7 @@ public final class Frame {
     }
 
     /** Gives up a claim on a frame whose page was evicted. */
-    void release() {
+    void vacate() {
         pageId = NO_PAGE;
         pins.set(0);
     }

@@ -4,7 +4,9 @@ import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 
@@ -27,6 +29,8 @@ public final class BufferPool implements AutoCloseable {
     private final LongIntMap[] stripes = new LongIntMap[STRIPE_COUNT];
     private final AtomicInteger hand = new AtomicInteger();
     private final AtomicInteger evicting = new AtomicInteger();
+    private final ConcurrentLinkedDeque<MemorySegment> buffers = new ConcurrentLinkedDeque<>();
+    private volatile @Nullable PageJournal journal;
 
     /**
      * Creates a pool.
@@ -45,11 +49,45 @@ public final class BufferPool implements AutoCloseable {
         MemorySegment memory = arena.allocate((long) frameCount * PageStore.PAGE_SIZE, PageStore.PAGE_SIZE);
         frames = new Frame[frameCount];
         for (int i = 0; i < frameCount; i++) {
-            frames[i] = new Frame(i, memory.asSlice((long) i * PageStore.PAGE_SIZE, PageStore.PAGE_SIZE));
+            frames[i] = new Frame(this, i, memory.asSlice((long) i * PageStore.PAGE_SIZE, PageStore.PAGE_SIZE));
         }
         for (int i = 0; i < STRIPE_COUNT; i++) {
             stripes[i] = new LongIntMap();
         }
+    }
+
+    /**
+     * Sets where page changes are journaled from now on. Without a journal, changes are not recorded.
+     *
+     * @param target the journal, or null for none
+     */
+    public void journal(@Nullable PageJournal target) {
+        journal = target;
+    }
+
+    boolean journaling() {
+        return journal != null;
+    }
+
+    /** Journals the changes of latched frames as one record and stores its sequence number in their pages. */
+    void record(List<Frame> changed, byte @Nullable [] note) {
+        PageJournal target = journal;
+        if (target == null || changed.isEmpty()) {
+            return;
+        }
+        long lsn = target.log(changed, note);
+        for (Frame frame : changed) {
+            Page.lsn(frame.data(), lsn);
+        }
+    }
+
+    MemorySegment takeBuffer() {
+        MemorySegment buffer = buffers.pollFirst();
+        return buffer != null ? buffer : MemorySegment.ofArray(new byte[PageStore.PAGE_SIZE]);
+    }
+
+    void giveBuffer(MemorySegment buffer) {
+        buffers.addFirst(buffer);
     }
 
     /**
@@ -181,7 +219,7 @@ public final class BufferPool implements AutoCloseable {
             }
         } finally {
             if (result == null) {
-                victim.release();
+                victim.vacate();
             }
         }
         return result;
