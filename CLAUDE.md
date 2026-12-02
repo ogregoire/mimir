@@ -1,7 +1,8 @@
 # Mimir
 
 A very performant, embedded, OLTP SQL DBMS in Java 25 using nothing but the JDK, plus a JDBC driver.
-Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (driver).
+Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (driver), `mimir-benchmarks`
+(benchmarks run by hand, sources in `src/benchmarks/java`).
 
 **When resuming work, read `docs/ROADMAP.md` first.** It says what is done and what is next.
 
@@ -21,11 +22,15 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 - One module: `./mvnw -B -ntp verify -pl mimir` (add `-am` when `mimir-jdbc` needs a fresh `mimir`)
 - One test class / method: `./mvnw -B -ntp verify -pl mimir -Dtest=ClassName` / `-Dtest=ClassName#method`
 - Format only: `./mvnw -B -ntp spotless:apply` (also runs automatically at `validate`)
+- Benchmarks, after a build (scenario names as arguments, none for all; options in `docs/BENCHMARKS.md`):
+  `/opt/jdk/25/bin/java -p mimir/target/classes:mimir-jdbc/target/classes:mimir-benchmarks/target/classes
+  -m be.imgn.mimir.benchmarks/be.imgn.mimir.benchmarks.Benchmarks`
 
 ## Hard rules
 
 - Runtime dependencies: the JDK only. `org.jspecify:jspecify` (annotations) is the single exception.
 - Test dependencies: JUnit 6 and AssertJ only. No JMH, no Mockito, no Testcontainers.
+- `mimir-benchmarks` uses only the exported `be.imgn.mimir` API and the JDBC driver, and the JDK (Flight Recorder).
 - `mimir` must not depend on `java.sql`. Only package `be.imgn.mimir` is exported; the rest is internal.
 - `mimir-jdbc` uses only the exported `be.imgn.mimir` API (so a remote implementation can replace the embedded one).
 - Nothing above `.storage` / `.wal` may assume a file exists (in-memory databases come later behind the same SPIs).

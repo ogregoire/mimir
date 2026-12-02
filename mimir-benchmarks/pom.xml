@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>be.imgn.mimir</groupId>
+    <artifactId>mimir-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>mimir-benchmarks</artifactId>
+
+  <name>Mimir Benchmarks</name>
+  <description>Benchmarks of the Mimir SQL database engine and of its JDBC driver, run by hand.</description>
+
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>be.imgn.mimir</groupId>
+      <artifactId>mimir</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>be.imgn.mimir</groupId>
+      <artifactId>mimir-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <sourceDirectory>src/benchmarks/java</sourceDirectory>
+  </build>
+
+</project>

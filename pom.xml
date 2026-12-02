@@ -26,6 +26,7 @@
   <modules>
     <module>mimir</module>
     <module>mimir-jdbc</module>
+    <module>mimir-benchmarks</module>
   </modules>
 
   <scm child.scm.connection.inherit.append.path="false"
@@ -42,6 +43,11 @@
       <dependency>
         <groupId>be.imgn.mimir</groupId>
         <artifactId>mimir</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>be.imgn.mimir</groupId>
+        <artifactId>mimir-jdbc</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>
