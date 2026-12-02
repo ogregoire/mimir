@@ -35,21 +35,21 @@ waiting for transactions in progress (`exec.KeySearch`, `exec.Referential`); rul
 metadata. Tests: `15_foreign_keys.test`, `14_catalog.test`, `ConcurrencyTest`,
 `CrashRecoveryTest`, `StatementParserTest`, `MetaDataTest`. What is left is in `docs/TODO.md`.
 
-## In progress: ALTER TABLE
+## ALTER TABLE as delivered
 
-Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
+Taken ahead of milestone 9 at the owner's request (ADR 0015). `ALTER TABLE [IF EXISTS]` with
+several actions per statement: add, drop and retype columns (by writing the table again into a
+new heap, version headers kept), set and drop defaults and `NOT NULL`, add and drop primary
+keys, unique keys, checks and foreign keys, rename the table, columns and constraints. Built on
+`sql.ast.SqlPrinter`, a canonical `Table.definition()` with every constraint named,
+`catalog.Alteration`, `Catalog.alter`, `exec.Alterer` and `exec.TableCopy`; foreign keys are now
+resolved per catalog generation. Tests: `16_alter_table.test`, `SqlPrinterTest`,
+`TableDefinitionTest`, `StatementParserTest`, `CrashRecoveryTest`, `ConcurrencyTest`.
 
-- [x] `sql.ast.SqlPrinter` writes expressions, types and `CREATE TABLE` back as SQL that parses
-  to the same tree; every constraint has a name (checks included) and `Table.definition()` holds
-  the table's definition in one canonical form. Nothing visible changes yet.
-- [x] The statement and the actions that only change the catalog: renames, defaults, `NOT NULL`,
-  adding and dropping constraints (`catalog.Alteration`, `Catalog.alter`, `exec.Alterer`). Script
-  `16_alter_table.test`.
-- [x] The actions that change the stored columns, by copying the table: add column, drop
-  column, change type (`exec.TableCopy`).
-- [ ] Crash and concurrency tests, documents, ADR 0015.
+On the way, a bug of the foreign-key work was found and fixed: a referencing row whose deletion
+was being rolled back could be taken for deleted (`KeySearch`).
 
-## Next milestone: 9. Performance pass
+## Current milestone: 9. Performance pass
 
 Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
 each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.

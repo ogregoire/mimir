@@ -11,7 +11,8 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 - **Types**: `BOOLEAN`, `SMALLINT`, `INTEGER`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `NUMERIC(p, s)`,
   `TEXT`/`VARCHAR(n)`, `BYTEA`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID`; `SERIAL`/`BIGSERIAL`.
 - **DDL**: `CREATE TABLE [IF NOT EXISTS]` with `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `CHECK`,
-  `REFERENCES` / `FOREIGN KEY` (see *Foreign keys*), identity columns; `DROP TABLE [IF EXISTS]`; `CREATE [UNIQUE] INDEX [IF NOT EXISTS]`, `DROP INDEX [IF EXISTS]`.
+  `REFERENCES` / `FOREIGN KEY` (see *Foreign keys*), identity columns; `ALTER TABLE` (see below);
+  `DROP TABLE [IF EXISTS]`; `CREATE [UNIQUE] INDEX [IF NOT EXISTS]`, `DROP INDEX [IF EXISTS]`.
 - **DML**: `INSERT ... VALUES | query | DEFAULT VALUES`, `ON CONFLICT [(columns)] DO NOTHING | DO UPDATE SET ... [WHERE]`
   (the target names the columns of a unique index; `excluded` is the proposed row), `UPDATE`, `DELETE`,
   `TRUNCATE`, all with `RETURNING`.
@@ -38,6 +39,25 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `DEFERRABLE` and `INITIALLY DEFERRED` raise `0A000`. A table that others reference cannot be
   dropped without them (`2BP01`) nor truncated (`0A000`), and the index of a referenced key
   cannot be dropped (`2BP01`).
+- **`ALTER TABLE [IF EXISTS] t action [, action]...`**, all actions applied or none:
+  - `ADD [COLUMN] [IF NOT EXISTS] column-definition` — with any column constraint; the default is
+    evaluated for every row, so `now()` or an identity fills the rows that exist;
+  - `DROP [COLUMN] [IF EXISTS] c [RESTRICT | CASCADE]` — the table's own keys, indexes and
+    foreign keys that use the column go with it; a `CHECK` that mentions it, or another table's
+    foreign key to a key that contains it, needs `CASCADE` (`2BP01`); a table keeps one column;
+  - `ALTER [COLUMN] c [SET DATA] TYPE type [USING expression]` — without `USING` the values are
+    cast; the default and the foreign keys on both sides must suit the new type;
+  - `ALTER [COLUMN] c SET DEFAULT expression | DROP DEFAULT | SET NOT NULL | DROP NOT NULL`;
+  - `ADD [CONSTRAINT n] PRIMARY KEY (…) | UNIQUE (…) | CHECK (…) | FOREIGN KEY (…) REFERENCES …`,
+    checked against the rows that exist (`23502`, `23505`, `23514`, `23503`);
+  - `DROP CONSTRAINT [IF EXISTS] n [RESTRICT | CASCADE]` — a key that foreign keys reference
+    needs `CASCADE`, which drops them;
+  - `RENAME TO t`, `RENAME [COLUMN] a TO b`, `RENAME CONSTRAINT a TO b` — checks, keys, indexes
+    and the foreign keys of other tables follow; constraints and indexes keep their names when
+    the table is renamed.
+
+  Constraints without a name get PostgreSQL's: `t_pkey`, `t_c_key`, `t_c_check`, `t_check`,
+  `t_c_fkey`. Two constraints of a table cannot share a name (`42710`).
 - `EXPLAIN query`.
 - **Catalog**, read-only: `information_schema.tables` (`table_catalog`, `table_schema`,
   `table_name`, `table_type`), `information_schema.columns` (`table_catalog`, `table_schema`,
@@ -69,9 +89,16 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 - `SERIALIZABLE` is not supported (`0A000`).
 - Foreign keys (ADR 0014): storing a referencing row waits for an open transaction that is
   updating the referenced row, even in columns outside the key, where PostgreSQL does not wait.
-  Constraints cannot be deferred. There is no `ALTER TABLE`, so a foreign key exists from
-  `CREATE TABLE` to `DROP TABLE`, two tables cannot reference each other, and `DROP TABLE` has
-  no `CASCADE`.
+  Constraints cannot be deferred, and `DROP TABLE` has no `CASCADE`: drop the foreign keys
+  first with `ALTER TABLE ... DROP CONSTRAINT`.
+- `ALTER TABLE` (ADR 0015) cannot run inside a transaction block (`0A000`), like the other
+  definitions. `ADD COLUMN`, `DROP COLUMN` and `ALTER COLUMN TYPE` always write the table
+  again, where PostgreSQL often changes only its catalog. A transaction that was reading the
+  table under `REPEATABLE READ` goes on seeing its rows, in the new columns, except deleted
+  versions that could not be converted. `ALTER COLUMN TYPE` casts any type that can be cast
+  without asking for `USING`. A default shown in `information_schema.columns` is printed back
+  from the definition once the table has been altered, and may be parenthesised differently
+  from what was written.
 - `BEGIN` inside a block and `COMMIT`/`ROLLBACK` outside one do nothing, without a warning.
 - Identity values handed out are not given back when a transaction rolls back (as PostgreSQL
   sequences).
@@ -96,6 +123,7 @@ The full grammar the parser accepts:
   in any order: `ON DELETE action`, `ON UPDATE action` (`NO ACTION`, `RESTRICT`, `CASCADE`,
   `SET NULL`, `SET DEFAULT`), `MATCH SIMPLE`, `NOT DEFERRABLE`, `INITIALLY IMMEDIATE`; `DROP TABLE [IF EXISTS]`;
   `CREATE [UNIQUE] INDEX [IF NOT EXISTS] [name] ON t (cols [ASC|DESC])`; `DROP INDEX [IF EXISTS]`.
+- `ALTER TABLE [IF EXISTS] name` followed by the actions listed above, separated by commas.
 - Transactions: `BEGIN`/`START TRANSACTION [ISOLATION LEVEL ...]`, `COMMIT`/`END`, `ROLLBACK [TO [SAVEPOINT] s]`,
   `SAVEPOINT s`, `RELEASE [SAVEPOINT] s`,
   `SET TRANSACTION ISOLATION LEVEL ...`.
@@ -107,7 +135,7 @@ The full grammar the parser accepts:
 
 - **DDL**: `CREATE/DROP SCHEMA`; `CREATE/DROP TABLE [IF (NOT) EXISTS]` with `PRIMARY KEY`, `UNIQUE`,
   `NOT NULL`, `DEFAULT`, `CHECK`, `REFERENCES`; `CREATE [UNIQUE] INDEX`, `DROP INDEX`;
-  `CREATE/DROP SEQUENCE`; `GENERATED … AS IDENTITY`; `ALTER TABLE ADD/DROP COLUMN`.
+  `CREATE/DROP SEQUENCE`; `GENERATED … AS IDENTITY`.
 - **DML**: `INSERT … VALUES/SELECT [ON CONFLICT DO NOTHING/UPDATE] [RETURNING]`, `UPDATE`, `DELETE`, `TRUNCATE`.
 - **Queries**: `SELECT` with `DISTINCT`, `WHERE`, inner/left/right/full/cross joins, `GROUP BY`, `HAVING`,
   `ORDER BY … NULLS FIRST/LAST`, `LIMIT/OFFSET`, `UNION/INTERSECT/EXCEPT [ALL]`, subqueries

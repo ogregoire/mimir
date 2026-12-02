@@ -22,7 +22,7 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | `.sql.bind`, `.plan` | Planned split of `Planner` into binder and rule-based optimiser. |
 | `.exec.kernel` | `Kernels` batch primitives: `ScalarKernels` and `VectorKernels`. |
 | `.type` | Exists: `Values` (runtime representation), `Casts`, `RowCodec` (stored rows), `KeyCodec` (byte-comparable index keys). |
-| `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
+| `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object; `Alteration` computes what `ALTER TABLE` makes of a definition (ADR 0015). Schemas and sequences are planned. |
 | `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions), `Undo` and its kinds, `UndoNote` (what the log says about them), `TxLog`. |
 | `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file with an in-memory list of pages to refill, B+tree (exist). |
 | `.wal` | Exists: `Wal` SPI, `FileWal` (segments, CRC-framed records, group commit), `PageLog` (page change records, redo, write barrier). Recovery and checkpoints live in `.engine` (`Recovery`, `Engine.checkpoint`) because they also need `.tx`. |
@@ -237,6 +237,12 @@ Implemented:
   seen by no snapshot; only then may it be removed.
 - The pages of dropped tables and indexes are never reused: open results and undo logs may still
   refer to them (ADR 0009).
+- A table's stored definition and `Table.definition()` describe the same table; an alteration
+  replaces the `Table` object and its catalog rows, never the object's columns. Rows are never
+  re-laid out in place: a change of the stored columns writes them to a new heap with their
+  version headers (`exec.TableCopy`, ADR 0015).
+- Foreign keys are resolved from the definitions for each generation of the catalog
+  (`Catalog.foreignKeys`, `Catalog.referencing`); nothing holds on to a resolved key.
 - Unique and foreign keys are judged on every stored version, not on a snapshot, after the
   write they judge, waiting for the transactions in progress that created or deleted a version
   with the key (`exec.KeySearch`, ADR 0014). Every write of a row is reported to the

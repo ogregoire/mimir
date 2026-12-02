@@ -442,6 +442,95 @@ class CrashRecoveryTest {
     }
 
     @Test
+    void anAlterationCutShortByACrashLeavesNoTrace() throws IOException {
+        random.setSeed(31);
+        Path home = temp.resolve("alter");
+        FaultyPageStore[] store = new FaultyPageStore[1];
+        Engine engine = open(home, store);
+        Session session = engine.connect();
+        session.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT NOT NULL, s TEXT)")
+                .close();
+        session.execute("CREATE INDEX t_v ON t (v)").close();
+        session.execute("CREATE TABLE c (id INT PRIMARY KEY, t INT REFERENCES t ON DELETE CASCADE)")
+                .close();
+        session.execute("BEGIN").close();
+        for (int i = 0; i < 1200; i++) {
+            session.execute("INSERT INTO t VALUES (?, ?, ?)", i, i % 50, "s" + i)
+                    .close();
+            session.execute("INSERT INTO c VALUES (?, ?)", i, i).close();
+        }
+        session.execute("COMMIT").close();
+        session.execute("UPDATE t SET v = v + 1 WHERE id % 7 = 0").close();
+        session.execute("DELETE FROM t WHERE id % 11 = 0").close();
+        engine.checkpoint();
+        Path base = temp.resolve("alter-base.mimir");
+        Files.copy(home.resolve("data.mimir"), base);
+        List<String> states = new ArrayList<>(List.of(schemaAndRows(session)));
+        List<Long> ends = new ArrayList<>(List.of(engine.log().end()));
+        String[] alterations = {
+            "ALTER TABLE t ADD COLUMN w INT DEFAULT 7, ADD CHECK (v >= 0)",
+            "ALTER TABLE t ALTER COLUMN v TYPE BIGINT USING v * 2, DROP COLUMN s",
+            "ALTER TABLE t RENAME COLUMN id TO key",
+            "ALTER TABLE t RENAME TO t2",
+            "ALTER TABLE t2 ADD CONSTRAINT t2_w UNIQUE (key, w), DROP CONSTRAINT t_check",
+            "ALTER TABLE c DROP CONSTRAINT c_t_fkey, ADD COLUMN note TEXT DEFAULT 'n'",
+        };
+        for (String alteration : alterations) {
+            session.execute(alteration).close();
+            states.add(schemaAndRows(session));
+            ends.add(engine.log().end());
+        }
+        assertThat(states).doesNotHaveDuplicates();
+        engine.log().force(engine.log().end());
+        int copies = 0;
+        for (int i = 1; i < ends.size(); i++) {
+            long from = ends.get(i - 1);
+            long to = ends.get(i);
+            for (int n = 0; n < 5; n++) {
+                long cut = n == 0 ? to : from + random.nextLong(to - from);
+                Path copy = temp.resolve("alter-copy" + copies++);
+                copy(base, home.resolve("wal"), copy, cut);
+                try (Database database = Mimir.open(copy);
+                        Session recovered = database.connect()) {
+                    assertThat(schemaAndRows(recovered))
+                            .as("%s cut at %d in %d..%d", alterations[i - 1], cut, from, to)
+                            .isEqualTo(states.get(n == 0 ? i : i - 1));
+                    recovered.execute("INSERT INTO c (id) VALUES (-1)").close();
+                    recovered.execute("VACUUM").close();
+                }
+            }
+        }
+        engine.abandon();
+    }
+
+    /** The columns, indexes and foreign keys of every table, and a digest of the rows of each. */
+    private static String schemaAndRows(Session session) {
+        StringBuilder state = new StringBuilder();
+        state.append(rows(
+                session,
+                "SELECT table_name, column_name, data_type, is_nullable, column_default"
+                        + " FROM information_schema.columns ORDER BY table_name, ordinal_position"));
+        state.append(rows(
+                session,
+                "SELECT index_name, column_name, is_unique FROM mimir_catalog.index_columns"
+                        + " ORDER BY index_name, ordinal_position"));
+        state.append(rows(
+                session,
+                "SELECT constraint_name, table_name, column_name, referenced_table_name, referenced_column_name"
+                        + " FROM mimir_catalog.foreign_keys ORDER BY constraint_name"));
+        for (String table : rows(session, "SELECT table_name FROM information_schema.tables ORDER BY table_name")) {
+            List<String> all = rows(session, "SELECT * FROM " + table + " ORDER BY 1");
+            state.append(' ')
+                    .append(table)
+                    .append('=')
+                    .append(all.size())
+                    .append('#')
+                    .append(all.hashCode());
+        }
+        return state.toString();
+    }
+
+    @Test
     void unfinishedWorkIsUndoneEvenIfRecoveryItselfCrashes() throws IOException {
         random.setSeed(13);
         Path home = temp.resolve("first");

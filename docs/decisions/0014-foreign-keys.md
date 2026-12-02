@@ -40,7 +40,7 @@ deleted or replaced (ADR 0010), and the only wait is for a transaction to end.
    PostgreSQL.
 7. **No new storage.** The table's stored `CREATE TABLE` text carries the constraint; it is
    resolved when the catalog loads, after all tables and indexes. The format version is
-   unchanged. Because there is no `ALTER TABLE`, a referenced table can only be dropped together
+   unchanged. Until `ALTER TABLE` came (ADR 0015), a referenced table could only be dropped together
    with the tables that reference it, and the index of a referenced key cannot be dropped.
 
 ## Consequences

@@ -8,15 +8,17 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
 
 ## Data integrity and schema
 
-- [ ] **Foreign keys, what is left** (ADR 0014): no deferrable constraints, no `MATCH FULL`; no
-  `ALTER TABLE ADD/DROP CONSTRAINT`, so two tables cannot reference each other and a constraint
-  lives as long as its table; no `DROP TABLE ... CASCADE`; no index is created or suggested for
-  the referencing columns, without which removing a referenced row reads the whole referencing
-  table; no `information_schema` views of constraints (`table_constraints`,
-  `referential_constraints`, `key_column_usage`).
-- [ ] **`ALTER TABLE`.** Nothing of it: no adding or dropping columns or constraints, no renaming.
-  A schema can only change by creating a new table and copying.
-- [ ] **Transactional DDL.** `CREATE` and `DROP` cannot run inside a transaction block (`0A000`),
+- [ ] **Foreign keys, what is left** (ADR 0014): no deferrable constraints, no `MATCH FULL`;
+  no `DROP TABLE ... CASCADE`; no index is created or suggested for the referencing columns,
+  without which removing a referenced row reads the whole referencing table; no
+  `information_schema` views of constraints (`table_constraints`, `referential_constraints`,
+  `key_column_usage`, `check_constraints`).
+- [ ] **`ALTER TABLE`, what is left** (ADR 0015): adding, dropping or retyping a column writes
+  the whole table again and logs it (rows do not say how many columns they hold); the old pages
+  are not reclaimed; no `ADD/DROP IDENTITY`, `SET SCHEMA`, `ALTER INDEX ... RENAME`,
+  `NOT VALID` / `VALIDATE CONSTRAINT`; `ALTER COLUMN TYPE` casts without asking for `USING`
+  where PostgreSQL would; a table's identity columns share one counter.
+- [ ] **Transactional DDL.** `CREATE`, `ALTER` and `DROP` cannot run inside a transaction block (`0A000`),
   so a migration of several statements is not atomic.
 - [ ] **Schemas.** `public` is the only one; no `CREATE/DROP SCHEMA`, no three-part names.
 - [ ] **Sequences.** No `CREATE/DROP SEQUENCE`, `nextval`, `currval`; identity columns only.
@@ -24,8 +26,7 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
   was deleted can be handed out again.
 - [ ] **Views**, **triggers**, **stored procedures and functions**, generated (computed) columns.
 - [ ] **`CREATE TABLE AS`**, temporary tables, `COMMENT ON`.
-- [ ] **Constraints**: no deferrable constraints, no exclusion constraints, no named-constraint
-  management; subqueries are not allowed in `CHECK` or `DEFAULT`.
+- [ ] **Constraints**: no deferrable constraints, no exclusion constraints; subqueries are not allowed in `CHECK` or `DEFAULT`.
 - [ ] **Indexes**: B+tree only; no partial indexes, no indexes on expressions, no `INCLUDE`
   columns, no `CREATE INDEX CONCURRENTLY` (a build blocks writers), no `REINDEX`.
 

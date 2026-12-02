@@ -187,6 +187,71 @@ class ConcurrencyTest {
     }
 
     @Test
+    void statementsSeeATableBeforeOrAfterAnAlteration() throws Exception {
+        List<String> alterations = List.of(
+                "ALTER TABLE t ADD COLUMN w INT DEFAULT 5",
+                "ALTER TABLE t ALTER COLUMN v TYPE BIGINT, RENAME COLUMN extra TO note",
+                "ALTER TABLE t DROP COLUMN w",
+                "ALTER TABLE t ALTER COLUMN v TYPE INT, RENAME COLUMN note TO extra",
+                "ALTER TABLE t ADD CONSTRAINT positive CHECK (v > 0)",
+                "ALTER TABLE t DROP CONSTRAINT positive");
+        int rounds = 60;
+        try (Database database = Mimir.open(dir, RELAXED);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT NOT NULL, extra TEXT DEFAULT 'x')")
+                    .close();
+            session.execute("CREATE INDEX t_v ON t (v)").close();
+            List<Integer> altered = onAllThreads(database, (own, thread) -> {
+                if (thread == 0) {
+                    for (int i = 0; i < rounds; i++) {
+                        own.execute(alterations.get(i % alterations.size())).close();
+                    }
+                    return rounds;
+                }
+                writeThroughAlterations(own, thread, rounds);
+                return 0;
+            });
+            assertThat(altered).contains(rounds);
+            long rows = (THREADS - 1L) * rounds;
+            assertThat(scalar(session, "SELECT count(*) FROM t")).isEqualTo(rows);
+            assertThat(scalar(session, "SELECT count(*) FROM t WHERE v = 2 AND extra = 'x'"))
+                    .isEqualTo(rows);
+            assertThat(outcome(session, "INSERT INTO t (id, v) VALUES (1000, 1)"))
+                    .isEqualTo("23505");
+        }
+    }
+
+    /** Inserts, updates and reads rows of its own with statements prepared once, while the table is altered. */
+    private static void writeThroughAlterations(Session own, int thread, int rounds) {
+        try (PreparedQuery insert = own.prepare("INSERT INTO t (id, v) VALUES (?, 1)");
+                PreparedQuery update = own.prepare("UPDATE t SET v = v + 1 WHERE id = ?");
+                PreparedQuery mine = own.prepare("SELECT count(*), sum(v) FROM t WHERE id BETWEEN ? AND ?");
+                PreparedQuery whole = own.prepare("SELECT * FROM t WHERE id = ?")) {
+            for (int i = 0; i < rounds; i++) {
+                int id = thread * 1000 + i;
+                insert.execute(id).close();
+                update.execute(id).close();
+                assertThat(row(mine.execute(thread * 1000, id))).containsExactly(i + 1L, 2L * (i + 1));
+                List<Object> all = row(whole.execute(id));
+                assertThat(all.size()).isBetween(3, 4);
+                assertThat(all.subList(0, 3)).containsExactly((long) id, 2L, "x");
+            }
+        }
+    }
+
+    private static List<Object> row(Result result) {
+        try (result) {
+            assertThat(result.next()).isTrue();
+            List<Object> values = new ArrayList<>();
+            for (int i = 0; i < result.columnCount(); i++) {
+                Object value = Objects.requireNonNull(result.get(i));
+                values.add(value instanceof Number number ? (Object) number.longValue() : value);
+            }
+            return values;
+        }
+    }
+
+    @Test
     void repeatableReadTransfersKeepTheTotalWhenRetried() throws Exception {
         int accounts = 6;
         try (Database database = Mimir.open(dir, RELAXED);
