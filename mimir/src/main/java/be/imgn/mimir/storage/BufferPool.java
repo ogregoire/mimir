@@ -165,6 +165,11 @@ public final class BufferPool implements AutoCloseable {
         store.sync();
     }
 
+    /** Releases the memory of the pool without writing anything, as when the process dies. */
+    public void abandon() {
+        arena.close();
+    }
+
     /** Flushes the pool and frees its memory. The store stays open. */
     @Override
     public void close() {

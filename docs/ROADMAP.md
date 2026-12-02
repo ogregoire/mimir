@@ -9,7 +9,7 @@ Read this first when resuming. Update it in the same commit as the work it descr
 - [x] **3. SQL front-end** — type descriptors, lexer, AST, parser. (The binder moved to milestone 4.)
 - [x] **4. Execution** — catalog, planner, operators, expressions; SQL end to end, autocommit.
 - [x] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
-- [ ] **6. Durability** — WAL, group commit, checkpoints, crash recovery, persistent catalog.
+- [x] **6. Durability** — WAL, group commit, checkpoints, crash recovery, page checksums.
 - [ ] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
 - [ ] **8. Performance pass** — benchmark harness, batch operators, scalar `Kernels` and `VectorKernels`
   (ADR 0005), bytecode-compiled expressions.
@@ -20,31 +20,25 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 - Network server and remote `Session` for the JDBC driver.
 - Window functions, recursive CTEs, views, triggers, procedures, JSON, arrays.
 
-## Current milestone: 6. Durability
+## Current milestone: 7. JDBC
 
-Goal: a crash at any instant loses no committed work, keeps no uncommitted work and tears no
-page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commit each:
+Not started. `mimir-jdbc` only has the driver stub. To plan when resuming: connections over
+`Mimir.open` (URL `jdbc:mimir:file:<path>`, a property for `Durability`), statements and prepared
+statements over `Session`/`PreparedQuery`, result sets over `Result`, autocommit and transaction
+control mapped to `BEGIN`/`COMMIT`/`ROLLBACK`, savepoints, isolation levels, metadata. The driver
+may only use the exported `be.imgn.mimir` API; note what that API lacks as it shows (parameter and
+column metadata before execution, generated keys, cancellation, catalog listing).
 
-1. [x] Page checksums (CRC32C, format version 3) and write-path fixes the log depends on: every
-   page initialisation marks its frame dirty under the latch, `BufferPool.flush` waits for
-   evictions in flight, a torn file size is rounded down, pages can be overwritten without
-   being read.
-2. [x] `wal` core: `Wal` SPI and `FileWal` (16 MB segments, CRC-framed records, written/forced
-   watermarks, group commit, torn tails).
-3. [x] Page journal: every exclusive latch section logs the bytes it changed (a full page image
-   for the first change after a checkpoint) and stamps the page LSN; the write barrier forces
-   the log first (WAL before data).
-4. [x] Atomic groups for B+tree splits and file creation; heap tail repair on open.
-5. [x] Undo as data, stored in the same log record as the change it undoes; compensation
-   records; `COMMIT`/`ABORT`; commit waits for the log.
-6. [x] DDL undo: a crash in the middle of `CREATE`/`DROP` leaves the catalog as before.
-7. [ ] Recovery (analysis, redo, undo of losers) and checkpoints; crash tests with
-   fault-injecting stores.
-8. [x] Public durability option: `Mimir.open(Path, DatabaseOptions)`, `Durability.SYNC`
-   (default) or `RELAXED`.
-9. [ ] Docs: ADR 0011, `ARCHITECTURE.md`.
+## Milestone 6 as delivered
 
-Until step 7 the log is written but never read: its old segments are dropped at every open.
+A crash at any instant loses no committed work and keeps no uncommitted work (ADR 0011): page
+checksums (format 3); `wal.FileWal` with group commit; every page change journaled at the latch
+with full page images after checkpoints (`wal.PageLog`); B+tree splits as atomic groups; undo
+information logged with each change and compensation with each undo; `COMMIT`/`ABORT`/`CHECKPOINT`
+records; `engine.Recovery`; fuzzy checkpoints; DDL undone like rows; `Mimir.open(Path,
+DatabaseOptions)` with `Durability.SYNC` or `RELAXED`. Tests: `CrashRecoveryTest` (random work
+against a model, with lost and torn page writes and a cut log; crashes in the middle of a
+definition and of recovery), `FileWalTest`, `PageJournalTest`.
 
 ## Milestone 5 as delivered
 
@@ -95,8 +89,11 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 - Storage: B+tree nodes never merge and empty leaves
   are not freed, so an index on an ever-increasing column grows although vacuum empties its old
   leaves; dropped objects do not return their pages.
-- Storage: nothing is logged yet; a crash can corrupt a file until milestone 6, and after a crash
-  the row versions of transactions that had not committed would count as committed.
+- Durability: journaling copies and compares a page for every exclusive latch, and logs whole
+  pages after each checkpoint; explicit records are left to milestone 8. Checkpoints and vacuum
+  run in the session that commits, not in the background. A long transaction holds back log
+  truncation; `CREATE INDEX` logs its whole build without a checkpoint. No backup or
+  point-in-time recovery. Crash tests simulate crashes; none kills a real process.
 - Transactions: inserts into a table with unique indexes are serialised by one lock per table;
   the undo log of a transaction is held in memory; no `SERIALIZABLE`, no `SELECT ... FOR UPDATE`,
   no lock or statement timeouts (ADR 0010).

@@ -13,6 +13,7 @@ import be.imgn.mimir.exec.Prepared;
 import be.imgn.mimir.sql.parse.SqlParser;
 import be.imgn.mimir.storage.BufferPool;
 import be.imgn.mimir.storage.FilePageStore;
+import be.imgn.mimir.storage.PageStore;
 import be.imgn.mimir.tx.Isolation;
 import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.tx.Transaction;
@@ -28,7 +29,9 @@ import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.StampedLock;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -45,13 +48,17 @@ public final class Engine implements Database {
 
     private static final String DATA_FILE = "data.mimir";
     private static final String LOG_DIRECTORY = "wal";
+    private static final long CHECKPOINT_INTERVAL = 64L << 20;
     private static final int DEFAULT_FRAMES = 4096;
     private static final String SCHEMA_LOCK_TIMEOUT = "mimir.schemaLockTimeoutMillis";
     private static final long DEFAULT_TIMEOUT = 10_000;
 
-    private final FilePageStore store;
+    private final PageStore store;
     private final BufferPool pool;
     private final FileWal wal;
+    private final PageLog pageLog;
+    private final ReentrantLock checkpointing = new ReentrantLock();
+    private volatile long checkpointed;
     private final Executor executor;
     private final StampedLock schema = new StampedLock();
     private final TxManager transactions;
@@ -60,8 +67,9 @@ public final class Engine implements Database {
     private volatile boolean closed;
     private boolean flushed;
 
-    private Engine(FilePageStore store, BufferPool pool, Catalog catalog, FileWal wal, DatabaseOptions options) {
-        this.wal = wal;
+    private Engine(PageStore store, BufferPool pool, Catalog catalog, PageLog pageLog, DatabaseOptions options) {
+        this.wal = pageLog.wal();
+        this.pageLog = pageLog;
         this.store = store;
         this.pool = pool;
         this.transactions =
@@ -83,18 +91,35 @@ public final class Engine implements Database {
         } catch (IOException e) {
             throw new MimirException(SqlState.IO_ERROR, "cannot create database directory " + directory, e);
         }
-        FilePageStore store = FilePageStore.open(directory.resolve(DATA_FILE));
+        return open(directory, options, DEFAULT_FRAMES, UnaryOperator.identity());
+    }
+
+    /**
+     * Opens a database with a buffer pool of a given size and a wrapped page store; tests use it to simulate crashes.
+     */
+    static Engine open(Path directory, DatabaseOptions options, int frames, UnaryOperator<PageStore> wrap) {
+        PageStore store = wrap.apply(FilePageStore.open(directory.resolve(DATA_FILE)));
+        FileWal wal = null;
+        boolean opened = false;
         try {
-            FileWal wal = FileWal.open(directory.resolve(LOG_DIRECTORY), FileWal.SEGMENT_SIZE);
-            wal.discardBefore(wal.end());
+            wal = FileWal.open(directory.resolve(LOG_DIRECTORY), FileWal.SEGMENT_SIZE);
             PageLog pageLog = new PageLog(wal);
-            BufferPool pool = new BufferPool(store, DEFAULT_FRAMES, pageLog);
-            pool.journal(pageLog);
+            BufferPool pool = new BufferPool(store, frames, pageLog);
+            boolean replayed = Recovery.run(wal, pool, pageLog);
             Catalog catalog = Catalog.open(pool, store.pageCount());
-            return new Engine(store, pool, catalog, wal, options);
-        } catch (MimirException e) {
-            store.close();
-            throw e;
+            Engine engine = new Engine(store, pool, catalog, pageLog, options);
+            if (replayed) {
+                engine.checkpoint();
+            }
+            opened = true;
+            return engine;
+        } finally {
+            if (!opened) {
+                if (wal != null) {
+                    wal.close();
+                }
+                store.close();
+            }
         }
     }
 
@@ -120,6 +145,7 @@ public final class Engine implements Database {
         try {
             if (!flushed) {
                 flushed = true;
+                checkpoint();
                 pool.close();
                 wal.close();
                 store.close();
@@ -147,8 +173,47 @@ public final class Engine implements Database {
     }
 
     /** Vacuums the tables that are due for it; the caller holds the schema lock. */
-    void vacuumDue() {
+    void maintain() {
         executor.vacuumDue();
+        if (wal.end() - checkpointed > CHECKPOINT_INTERVAL) {
+            checkpoint();
+        }
+    }
+
+    /**
+     * Writes every changed page to the store and notes in the log from where it must be replayed after a crash; older
+     * log segments are then dropped. Statements keep running meanwhile. Does nothing if a checkpoint is running.
+     */
+    void checkpoint() {
+        if (!checkpointing.tryLock()) {
+            return;
+        }
+        try {
+            long redo = pageLog.startCheckpoint();
+            long analysis = Math.min(redo, transactions.oldestFirstLsn());
+            pool.flush();
+            long end = wal.append(LogRecords.checkpoint(redo, analysis));
+            wal.force(end);
+            wal.discardBefore(analysis);
+            checkpointed = end;
+        } finally {
+            checkpointing.unlock();
+        }
+    }
+
+    /** Drops the database from memory without writing anything, for tests that simulate crashes. */
+    void abandon() {
+        closed = true;
+        flushed = true;
+        sessions.clear();
+        pool.abandon();
+        wal.close();
+        store.close();
+    }
+
+    /** The log of the database, for tests that simulate crashes. */
+    FileWal log() {
+        return wal;
     }
 
     /** Parses a statement and readies it for one session. */
@@ -178,7 +243,7 @@ public final class Engine implements Database {
         try {
             requireOpen();
             Outcome outcome = run(prepared, values);
-            executor.vacuumDue();
+            maintain();
             return outcome;
         } finally {
             schema.unlock(stamp);

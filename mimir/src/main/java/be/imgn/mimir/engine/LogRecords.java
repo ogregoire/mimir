@@ -17,6 +17,9 @@ final class LogRecords implements TxLog {
     /** The type of the record that ends a rollback. */
     static final byte ABORT = 3;
 
+    /** The type of the record that completes a checkpoint. */
+    static final byte CHECKPOINT = 4;
+
     private final Wal wal;
     private final Durability durability;
 
@@ -45,7 +48,22 @@ final class LogRecords implements TxLog {
         return wal.end();
     }
 
-    private static byte[] record(byte type, long xid) {
+    /**
+     * Builds the record of a checkpoint.
+     *
+     * @param redo the position from which page changes must be replayed
+     * @param analysis the position from which the records of transactions must be read
+     */
+    static byte[] checkpoint(long redo, long analysis) {
+        return ByteBuffer.allocate(1 + 2 * Long.BYTES)
+                .put(CHECKPOINT)
+                .putLong(redo)
+                .putLong(analysis)
+                .array();
+    }
+
+    /** Builds the record that ends a transaction. */
+    static byte[] record(byte type, long xid) {
         return ByteBuffer.allocate(1 + Long.BYTES).put(type).putLong(xid).array();
     }
 }

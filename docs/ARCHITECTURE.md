@@ -21,9 +21,9 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 | `.exec.kernel` | `Kernels` batch primitives: `ScalarKernels` and `VectorKernels`. |
 | `.type` | Exists: `Values` (runtime representation), `Casts`, `RowCodec` (stored rows), `KeyCodec` (byte-comparable index keys). |
 | `.catalog` | Exists: `Catalog`, `Table`, `Column`, `Index`; persisted as the `CREATE` statements of each object. Schemas and sequences are planned. |
-| `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions). |
+| `.tx` | Exists: `TxManager` (transactions in progress, snapshots, waits, vacuum horizon), `Transaction` (undo log, savepoints), `Snapshot` (visibility), `TupleHeader`, `Versions` (creating and deleting row versions), `Undo` and its kinds, `UndoNote` (what the log says about them), `TxLog`. |
 | `.storage` | `PageStore` SPI, buffer pool, slotted pages, heap file with an in-memory list of pages to refill, B+tree (exist). |
-| `.wal` | Exists: `Wal` SPI, `FileWal` (segments, CRC-framed records, group commit), `PageLog` (page change records; write barrier). Planned: checkpoints, recovery. |
+| `.wal` | Exists: `Wal` SPI, `FileWal` (segments, CRC-framed records, group commit), `PageLog` (page change records, redo, write barrier). Recovery and checkpoints live in `.engine` (`Recovery`, `Engine.checkpoint`) because they also need `.tx`. |
 
 Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, `type`, `storage`; `tx` and `wal` will sit between `exec` and `storage`.
 
@@ -34,6 +34,8 @@ Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, 
 | `Session` (public) | embedded engine session | remote session speaking to a Mimir server |
 | `PageStore` | `FilePageStore` (`FileChannel`) | `MemoryPageStore` (off-heap `MemorySegment`) |
 | `Wal` | `FileWal` | no-op WAL for in-memory databases |
+| `PageJournal`, `WriteBarrier` | `wal.PageLog` | nothing, for in-memory databases |
+| `TxLog` | `engine.LogRecords` | `TxLog.NONE` |
 | `Kernels` | `ScalarKernels`, `VectorKernels` | single implementation once the Vector API is final |
 
 `Kernels` is selected once at startup: `VectorKernels` if module `jdk.incubator.vector` is resolved
@@ -144,9 +146,34 @@ payload length (4 bytes, big-endian), the CRC32C of the payload (4 bytes) and th
 never crosses a segment: the unused rest of a segment is zeros. The log ends at the first record
 whose length or checksum is wrong; on open, everything after that point is cut off.
 
+### Log records — implemented
+
+The first payload byte is the record type.
+
+| Type | Content |
+|---|---|
+| 1 `PAGES` (`wal.PageLog`) | page count (2); per page: id (8), flag (1), then the whole page (8192 bytes) if the flag is 1, else range count (2) and per range offset (2), length (2), bytes; then note length (4) and note |
+| 2 `COMMIT`, 3 `ABORT` (`engine.LogRecords`) | transaction id (8) |
+| 4 `CHECKPOINT` | redo position (8), analysis position (8) |
+
+A note (`tx.UndoNote`) is a kind (1: forward, 2: compensation), the transaction id (8) and, for a
+forward note, the undo: a kind byte (1 remove tuple, 2 clear `xmax`, 3 remove index entry,
+4 restore tuple), the head page of the heap or root page of the index (8), then the tuple id (8)
+or the key or tuple bytes.
+
 ### Not yet defined
 
-- The content of WAL records — with the page journal and recovery.
+
+## Durability — implemented
+
+- Commit: `Transaction.commit` → `TxLog.committed` appends `COMMIT` and waits for the log
+  (`FileWal.force` or `write`; concurrent callers share one force) → the transaction ends.
+- Checkpoint (`Engine.checkpoint`): note the redo position, flush every dirty page (the flush
+  waits for evictions in flight, each write forces the log first), sync the store, force a
+  `CHECKPOINT` record, drop older segments. Every 64 MB of log, on close, after recovery.
+- Recovery (`engine.Recovery`, at open, before the catalog is read): redo page records from the
+  redo position; collect notes from the analysis position; undo the transactions without
+  `COMMIT`/`ABORT`, logging compensation; checkpoint. See ADR 0011.
 
 ## Concurrency above the storage layer — implemented
 
@@ -208,6 +235,10 @@ Implemented:
 - The pages of dropped tables and indexes are never reused: open results and undo logs may still
   refer to them (ADR 0009).
 
-Planned:
-
-- WAL before data: a dirty page is written only after the log covering its LSN is durable.
+- A page is changed only under its frame's exclusive latch, followed by `markDirty`; that is what
+  gets the change into the log (`PageJournalTest` checks it for the heap and the B+tree).
+- WAL before data: a page is written only after the log is forced up to its LSN.
+- A change that a rollback must undo is logged with its undo in one record; the change that
+  undoes it is logged with a compensation note.
+- A transaction is committed when its `COMMIT` record is in the log — forced under `SYNC`.
+  After recovery no change of a transaction without one remains.

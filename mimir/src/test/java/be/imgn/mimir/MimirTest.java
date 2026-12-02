@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -263,6 +264,40 @@ class MimirTest {
                     .isEqualTo(updates + "\n");
         }
         return Files.size(directory.resolve("data.mimir"));
+    }
+
+    @Test
+    void aCopyOfARunningDatabaseOpensWithItsCommittedWorkOnly() throws Exception {
+        Path copy = dir.resolve("copy");
+        Path original = dir.resolve("original");
+        try (Database database = Mimir.open(original);
+                Session session = database.connect();
+                Session open = database.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY, v TEXT)").close();
+            session.execute("INSERT INTO t VALUES (1, 'kept'), (2, 'changed later')")
+                    .close();
+            session.execute("UPDATE t SET v = 'changed' WHERE id = 2").close();
+            open.execute("BEGIN").close();
+            open.execute("INSERT INTO t VALUES (3, 'never committed')").close();
+            open.execute("DELETE FROM t WHERE id = 1").close();
+            Files.createDirectories(copy.resolve("wal"));
+            Files.copy(original.resolve("data.mimir"), copy.resolve("data.mimir"));
+            try (Stream<Path> segments = Files.list(original.resolve("wal"))) {
+                for (Path segment : segments.toList()) {
+                    Files.copy(segment, copy.resolve("wal").resolve(segment.getFileName()));
+                }
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            try (Database database = Mimir.open(copy);
+                    Session session = database.connect()) {
+                assertThat(text(session.execute("SELECT v FROM t WHERE id > 0 ORDER BY id")))
+                        .isEqualTo("kept\nchanged\n");
+                assertThat(count(session.execute("INSERT INTO t VALUES (3, 'new')")))
+                        .isEqualTo(1);
+                assertThat(count(session.execute("DELETE FROM t WHERE id = 3"))).isEqualTo(1);
+            }
+        }
     }
 
     @Test

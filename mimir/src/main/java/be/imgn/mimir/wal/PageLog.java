@@ -1,5 +1,6 @@
 package be.imgn.mimir.wal;
 
+import be.imgn.mimir.storage.BufferPool;
 import be.imgn.mimir.storage.Frame;
 import be.imgn.mimir.storage.Page;
 import be.imgn.mimir.storage.PageJournal;
@@ -34,7 +35,7 @@ public final class PageLog implements PageJournal, WriteBarrier {
     private static final int PAGE_OVERHEAD = Long.BYTES + 1 + Short.BYTES;
     private static final int RANGE_OVERHEAD = 2 * Short.BYTES;
 
-    private final Wal wal;
+    private final FileWal wal;
     private final Object lock = new Object();
     private long redoPosition;
 
@@ -43,9 +44,18 @@ public final class PageLog implements PageJournal, WriteBarrier {
      *
      * @param wal the log to write to
      */
-    public PageLog(Wal wal) {
+    public PageLog(FileWal wal) {
         this.wal = wal;
         this.redoPosition = wal.end();
+    }
+
+    /**
+     * Returns the log this page log writes to.
+     *
+     * @return the log
+     */
+    public FileWal wal() {
+        return wal;
     }
 
     @Override
@@ -76,12 +86,74 @@ public final class PageLog implements PageJournal, WriteBarrier {
         }
     }
 
+    /**
+     * Reads a page record: applies its changes to the pages that do not have them yet, and returns its note.
+     *
+     * @param payload the record, starting at its type byte
+     * @param lsn the LSN at which the record ends, which the changed pages get
+     * @param pool the buffer pool to apply the changes through, or null to only read the note
+     * @return the note of the record, or null if it has none
+     */
+    public static @Nullable ByteBuffer redo(ByteBuffer payload, long lsn, @Nullable BufferPool pool) {
+        ByteBuffer in = payload.slice(payload.position() + 1, payload.remaining() - 1);
+        int pages = Short.toUnsignedInt(in.getShort());
+        for (int i = 0; i < pages; i++) {
+            long pageId = in.getLong();
+            boolean whole = in.get() != 0;
+            int length = whole ? PageStore.PAGE_SIZE : rangesLength(in);
+            if (pool != null) {
+                apply(pool, pageId, whole, in.slice(in.position(), length), lsn);
+            }
+            in.position(in.position() + length);
+        }
+        int noteLength = in.getInt();
+        return noteLength == 0 ? null : in.slice(in.position(), noteLength);
+    }
+
+    /** Measures the ranges of a page in a record, from their count to the last byte. */
+    private static int rangesLength(ByteBuffer in) {
+        int position = in.position();
+        int count = Short.toUnsignedInt(in.getShort(position));
+        int length = Short.BYTES;
+        for (int i = 0; i < count; i++) {
+            length += RANGE_OVERHEAD + Short.toUnsignedInt(in.getShort(position + length + Short.BYTES));
+        }
+        return length;
+    }
+
+    private static void apply(BufferPool pool, long pageId, boolean whole, ByteBuffer change, long lsn) {
+        Frame frame = whole ? pool.pinForOverwrite(pageId) : pool.pin(pageId);
+        frame.lockExclusive();
+        try {
+            MemorySegment page = frame.data();
+            if (whole) {
+                page.copyFrom(MemorySegment.ofBuffer(change));
+            } else if (Page.lsn(page) < lsn) {
+                int count = Short.toUnsignedInt(change.getShort());
+                for (int i = 0; i < count; i++) {
+                    int offset = Short.toUnsignedInt(change.getShort());
+                    int length = Short.toUnsignedInt(change.getShort());
+                    MemorySegment.copy(
+                            MemorySegment.ofBuffer(change.slice(change.position(), length)), 0, page, offset, length);
+                    change.position(change.position() + length);
+                }
+            } else {
+                return;
+            }
+            Page.lsn(page, lsn);
+            frame.markDirty();
+        } finally {
+            frame.unlockExclusive();
+            frame.unpin();
+        }
+    }
+
     /** Encodes a page record; the caller holds the lock, under which the redo position is stable. */
     private byte[] encode(List<Frame> frames, List<int[]> ranges, byte @Nullable [] note) {
         int size = 1 + Short.BYTES + Integer.BYTES + (note == null ? 0 : note.length);
         boolean[] whole = new boolean[frames.size()];
         for (int i = 0; i < whole.length; i++) {
-            whole[i] = Page.lsn(frames.get(i).before()) < redoPosition;
+            whole[i] = Page.lsn(frames.get(i).before()) <= redoPosition;
             size += PAGE_OVERHEAD + (whole[i] ? PageStore.PAGE_SIZE : rangesSize(ranges.get(i)));
         }
         ByteBuffer out = ByteBuffer.allocate(size);

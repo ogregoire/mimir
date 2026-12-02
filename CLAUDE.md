@@ -31,6 +31,8 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 - Nothing above `.storage` / `.wal` may assume a file exists (in-memory databases come later behind the same SPIs).
 - Table rows are read through a `tx.Snapshot` and changed through `exec.TableWriter`, which logs an undo for every
   change; code that must see every stored version (index build, vacuum) says so (see `ARCHITECTURE.md`, Invariants).
+- Pages are changed only under their frame's exclusive latch, followed by `markDirty`: that is what logs the change.
+  A change a rollback must undo passes its undo as a note to the storage call (see ADR 0011).
 - Only `VectorKernels` may reference `jdk.incubator.vector`; `ScalarKernels` must always give identical results.
 - Never weaken, skip or delete a test to get a green build.
 - On-disk format changes bump the format version documented in `docs/ARCHITECTURE.md`.
@@ -68,7 +70,8 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 - Record a design choice that could be re-litigated as `docs/decisions/NNNN-title.md`.
 - SQL behaviour follows PostgreSQL unless `docs/SQL.md` says otherwise; SQLSTATE codes follow PostgreSQL's table.
 - A SQL feature is done when its script under `mimir/src/test/resources` passes. Scripts can run several sessions
-  (`session NAME`); anything that needs threads goes in `ConcurrencyTest`.
+  (`session NAME`); anything that needs threads goes in `ConcurrencyTest`, and anything that
+  touches what is logged or recovered must keep `CrashRecoveryTest` green.
 
 ## Documentation map
 

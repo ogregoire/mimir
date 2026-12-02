@@ -211,7 +211,7 @@ final class EngineSession implements Session {
             if (commit && !failed) {
                 transaction.commit();
                 if (stamp != 0) {
-                    engine.vacuumDue();
+                    engine.maintain();
                 }
             } else {
                 revokeResults();

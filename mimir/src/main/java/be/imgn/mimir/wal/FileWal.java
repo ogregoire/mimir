@@ -167,6 +167,24 @@ public final class FileWal implements Wal {
         return first;
     }
 
+    /**
+     * Returns how far the log has been handed to the operating system.
+     *
+     * @return the LSN up to which records survive a crash of the process
+     */
+    public long written() {
+        return written;
+    }
+
+    /**
+     * Returns how far the log has been forced to stable storage.
+     *
+     * @return the LSN up to which records survive a crash of the machine
+     */
+    public long forced() {
+        return forced;
+    }
+
     @Override
     public void read(long from, Visitor visitor) {
         try {

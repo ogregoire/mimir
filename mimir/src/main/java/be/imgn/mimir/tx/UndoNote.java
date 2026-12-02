@@ -3,7 +3,6 @@ package be.imgn.mimir.tx;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.storage.BTree;
-import be.imgn.mimir.storage.BufferPool;
 import be.imgn.mimir.storage.HeapFile;
 import java.nio.ByteBuffer;
 import java.util.Map;
@@ -29,11 +28,11 @@ public final class UndoNote {
     public static final byte COMPENSATION = 2;
 
     private static final int HEADER = 1 + Long.BYTES;
-    private static final Map<Byte, BiFunction<BufferPool, ByteBuffer, Undo>> DECODERS = Map.of(
-            RemoveVersion.KIND, (pool, in) -> new RemoveVersion(HeapFile.open(pool, in.getLong()), in.getLong()),
-            ClearMark.KIND, (pool, in) -> new ClearMark(HeapFile.open(pool, in.getLong()), in.getLong()),
-            RemoveEntry.KIND, (pool, in) -> new RemoveEntry(BTree.open(pool, in.getLong()), remaining(in)),
-            RestoreTuple.KIND, (pool, in) -> new RestoreTuple(HeapFile.open(pool, in.getLong()), remaining(in)));
+    private static final Map<Byte, BiFunction<Files, ByteBuffer, Undo>> DECODERS = Map.of(
+            RemoveVersion.KIND, (files, in) -> new RemoveVersion(files.heap(in.getLong()), in.getLong()),
+            ClearMark.KIND, (files, in) -> new ClearMark(files.heap(in.getLong()), in.getLong()),
+            RemoveEntry.KIND, (files, in) -> new RemoveEntry(files.tree(in.getLong()), remaining(in)),
+            RestoreTuple.KIND, (files, in) -> new RestoreTuple(files.heap(in.getLong()), remaining(in)));
 
     private UndoNote() {}
 
@@ -86,22 +85,42 @@ public final class UndoNote {
      * Rebuilds the undo of a forward note.
      *
      * @param note a forward note
-     * @param pool the buffer pool through which the heaps and indexes it names are reached
+     * @param files finds the heaps and indexes the note names
      * @return the undo
      * @throws MimirException if the note is not understood
      */
-    public static Undo undo(ByteBuffer note, BufferPool pool) {
+    public static Undo undo(ByteBuffer note, Files files) {
         ByteBuffer in = note.slice(note.position() + HEADER, note.remaining() - HEADER);
-        BiFunction<BufferPool, ByteBuffer, Undo> decoder = DECODERS.get(in.get());
+        BiFunction<Files, ByteBuffer, Undo> decoder = DECODERS.get(in.get());
         if (decoder == null) {
             throw new MimirException(SqlState.DATA_CORRUPTED, "unknown undo information in the log");
         }
-        return decoder.apply(pool, in);
+        return decoder.apply(files, in);
     }
 
     private static byte[] remaining(ByteBuffer in) {
         byte[] bytes = new byte[in.remaining()];
         in.get(bytes);
         return bytes;
+    }
+
+    /** Finds heaps and indexes by the page that identifies them, as undo information names them. */
+    public interface Files {
+
+        /**
+         * Returns a heap.
+         *
+         * @param head its head page
+         * @return the heap
+         */
+        HeapFile heap(long head);
+
+        /**
+         * Returns an index.
+         *
+         * @param root its root page
+         * @return the index
+         */
+        BTree tree(long root);
     }
 }

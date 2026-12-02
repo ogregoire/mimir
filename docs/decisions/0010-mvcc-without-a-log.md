@@ -1,6 +1,7 @@
 # 10. Multi-versioning without a commit log, until the WAL exists
 
-Status: accepted (2026-12-02), to be revisited in milestone 6
+Status: accepted (2026-12-02); the log arrived with ADR 0011, which keeps decisions 1 and 3–6 and
+explains why decision 2 survives: recovery undoes unfinished transactions before anything is read
 
 Refines ADR 0002 (row versions with `xmin`/`xmax`, READ COMMITTED and snapshot isolation).
 
