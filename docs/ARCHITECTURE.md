@@ -12,7 +12,7 @@ structure; sections are marked *(planned)* until the code exists. Keep it in ste
 
 | Package | Responsibility |
 |---|---|
-| `be.imgn.mimir` | Public API (exists): `Mimir.open(Path)` → `Database` → `Session.execute(sql, params…)` → `Result`; `DataType`/`TypeKind` for metadata; `MimirException` + `SqlState`. `Session.prepare(sql)` → `PreparedQuery` for repeated execution; `Mimir.open(Path, DatabaseOptions)` with `Durability.SYNC` (default) or `RELAXED`. |
+| `be.imgn.mimir` | Public API (exists): `Mimir.open(Path)` → `Database` → `Session.execute(sql, params…)` → `Result`; `DataType`/`TypeKind` for metadata; `MimirException` + `SqlState`. `Session.prepare(sql)` → `PreparedQuery` for repeated execution; `Mimir.open(Path, DatabaseOptions)` with `Durability.SYNC` (default) or `RELAXED`. `PreparedQuery.kind()` (`StatementKind`) and `Session.prepare(sql, returning)` serve drivers. |
 | `.engine` | Embedded implementation of the API (exists): `Engine`, `EngineSession` (with the per-session plan cache, ADR 0007), `StreamingResult` (queries, ADR 0009), `MaterializedResult` (everything else). |
 | `.sql.ast` | AST: sealed interfaces of records (exists). |
 | `.sql.parse` | Hand-written lexer and recursive-descent/Pratt parser, table-driven (exists). Entry point `SqlParser`. |
@@ -42,7 +42,8 @@ Dependencies point downwards only: `engine` → `exec` → `catalog` → `sql`, 
 (JVM started with `--add-modules jdk.incubator.vector`), otherwise `ScalarKernels`. The system
 property `mimir.kernels=scalar|vector|auto` overrides the choice.
 
-JDBC URL scheme: `jdbc:mimir:file:<path>` (now); `jdbc:mimir:mem:<name>` and
+The JDBC driver (`mimir-jdbc`, package `be.imgn.mimir.jdbc`) is a client of the public API only
+(ADR 0012, `docs/JDBC.md`). JDBC URL scheme: `jdbc:mimir:file:<path>` (now); `jdbc:mimir:mem:<name>` and
 `jdbc:mimir://host:port/db` are reserved.
 
 ## Performance principles

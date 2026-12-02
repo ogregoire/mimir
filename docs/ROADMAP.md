@@ -10,7 +10,7 @@ Read this first when resuming. Update it in the same commit as the work it descr
 - [x] **4. Execution** — catalog, planner, operators, expressions; SQL end to end, autocommit.
 - [x] **5. Transactions** — snapshots, isolation levels, row conflicts, savepoints, vacuum, streaming results.
 - [x] **6. Durability** — WAL, group commit, checkpoints, crash recovery, page checksums.
-- [ ] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
+- [x] **7. JDBC** — connections, statements, prepared statements, result sets, metadata.
 - [ ] **8. Performance check** — benchmark harness, profiles, and a review with numbers of the
   structural choices that are expensive to change, each ending in a recorded decision.
 - [ ] **9. Performance pass** — batch operators, scalar `Kernels` and `VectorKernels` (ADR 0005),
@@ -24,27 +24,9 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 - Network server and remote `Session` for the JDBC driver.
 - Window functions, recursive CTEs, views, triggers, procedures, JSON, arrays.
 
-## Current milestone: 7. JDBC
+## Current milestone: 8. Performance check
 
-`mimir-jdbc` over the exported API only. Steps, in order, one commit each:
-
-1. [x] Exclusive lock on the data file: a directory cannot be opened twice (`55006`).
-2. [x] Public API additions the driver needs: `PreparedQuery.kind()` (`StatementKind`),
-   `Session.prepare(sql, returning)` for generated keys, `OffsetDateTime` parameters.
-3. [x] Catalog through SQL: `information_schema.tables`, `information_schema.columns`,
-   `mimir_catalog.index_columns`.
-4. [x] Driver core: URL and properties, shared databases per directory, `MimirDataSource`,
-   connections (autocommit, transactions, savepoints), exception mapping.
-5. [x] Value conversions between engine and JDBC types.
-6. [x] Statements and result sets.
-7. [x] Prepared statements: parameters, batches, generated keys.
-8. [x] Database metadata.
-9. [ ] Docs: `docs/JDBC.md`, ADR 0012.
-
-Decided: with autocommit off, a `CREATE`/`DROP`/`VACUUM` commits the open transaction and runs
-on its own (as Oracle and MySQL do), because the engine refuses them inside a block.
-
-## Milestone 8, planned: performance check
+Not started.
 
 Nothing has been measured so far; designs were chosen for correctness. Before the performance
 pass: a benchmark harness without JMH (a tagged JUnit class kept out of `verify`, writing a
@@ -55,6 +37,18 @@ expensive to change — versions in the heap with an index entry per version, he
 primary-key index, 24-byte tuple header, page-diff journaling with full page images — giving
 for each the measured cost of the current choice, an estimate for the alternative, and a
 recorded decision: keep, or change in milestone 9.
+
+## Milestone 7 as delivered
+
+`mimir-jdbc` is a JDBC 4.3 driver over the exported API only (ADR 0012, `docs/JDBC.md`):
+`jdbc:mimir:file:<directory>` with a `durability` setting, databases shared per directory,
+`MimirDataSource`, autocommit and transactions with savepoints and isolation levels, statements,
+prepared statements with batches and generated keys, streaming forward-only result sets, type
+conversions, database metadata. For it the engine gained an exclusive lock on the data file,
+`PreparedQuery.kind()`, `Session.prepare(sql, returning)`, `OffsetDateTime` parameters and the
+catalog tables `information_schema.tables`/`columns` and `mimir_catalog.index_columns`.
+Tests: `MimirDriverTest`, `StatementTest`, `TransactionTest`, `MetaDataTest`, `ConversionsTest`,
+`14_catalog.test`.
 
 ## Milestone 6 as delivered
 
@@ -125,6 +119,11 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
   the undo log of a transaction is held in memory; no `SERIALIZABLE`, no `SELECT ... FOR UPDATE`,
   no lock or statement timeouts (ADR 0010).
 - `BufferPool` does I/O while holding a page-table stripe lock; revisit in milestone 9.
+
+- JDBC: no scrollable or updatable result sets, callable statements, escape syntax, LOB locators,
+  cancellation or timeouts; no result or parameter metadata before execution; `executeQuery` on a
+  statement without rows fails after running it; closing the last connection closes the
+  database. Not tried against a connection pool or an ORM yet.
 
 ## Open questions for the user
 
