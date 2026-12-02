@@ -32,6 +32,7 @@ final class ConflictHandler {
     private final Eval[] sources;
     private final @Nullable Eval condition;
     private final Set<Long> written = new HashSet<>();
+    private final Referential referential;
 
     /**
      * Creates the handler of one statement.
@@ -40,10 +41,17 @@ final class ConflictHandler {
      * @param clause the {@code ON CONFLICT} clause, or null
      * @param rules the constraints of the table
      * @param planner compiles the expressions of {@code DO UPDATE}
+     * @param referential is told of every row written, for the foreign keys
      */
-    ConflictHandler(Table table, Statement.@Nullable OnConflict clause, RowRules rules, Planner planner) {
+    ConflictHandler(
+            Table table,
+            Statement.@Nullable OnConflict clause,
+            RowRules rules,
+            Planner planner,
+            Referential referential) {
         this.table = table;
         this.rules = rules;
+        this.referential = referential;
         List<Statement.Assignment> updates = clause == null ? List.of() : clause.updates();
         skipAnyViolation = clause != null && clause.columns().isEmpty();
         if (skipAnyViolation && !updates.isEmpty()) {
@@ -83,6 +91,7 @@ final class ConflictHandler {
         }
         try {
             written.add(TableWriter.insert(table, row, context, arbiter));
+            referential.written(table, null, row, context);
             return row;
         } catch (MimirException e) {
             if (skipAnyViolation && SqlState.UNIQUE_VIOLATION.equals(e.sqlState())) {
@@ -110,6 +119,7 @@ final class ConflictHandler {
         }
         rules.apply(updated, values);
         written.add(TableWriter.update(table, tid, updated, context));
+        referential.written(table, existing, updated, context);
         return updated;
     }
 

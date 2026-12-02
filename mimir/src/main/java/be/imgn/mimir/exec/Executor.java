@@ -204,13 +204,18 @@ public final class Executor {
     }
 
     private Outcome dropTable(Statement.DropTable drop, ExecContext context) {
+        List<Table> tables = new ArrayList<>();
         for (QualifiedName name : drop.names()) {
             Table table = catalog.table(Catalog.localName(name));
             if (table != null) {
-                catalog.dropTable(table, context.transaction());
+                tables.add(table);
             } else if (!drop.ifExists()) {
                 throw new MimirException(SqlState.UNDEFINED_TABLE, "table \"" + name + "\" does not exist");
             }
+        }
+        catalog.requireDroppable(tables);
+        for (Table table : tables) {
+            catalog.dropTable(table, context.transaction());
         }
         return Outcome.count(0);
     }
@@ -249,6 +254,7 @@ public final class Executor {
     private Outcome dropIndex(Statement.DropIndex drop, ExecContext context) {
         Index index = catalog.index(Catalog.localName(drop.name()));
         if (index != null) {
+            catalog.requireDroppable(index);
             catalog.dropIndex(index, context.transaction());
         } else if (!drop.ifExists()) {
             throw new MimirException(SqlState.UNDEFINED_OBJECT, "index \"" + drop.name() + "\" does not exist");

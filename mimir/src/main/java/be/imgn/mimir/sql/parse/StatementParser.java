@@ -1,9 +1,12 @@
 package be.imgn.mimir.sql.parse;
 
 import be.imgn.mimir.DataType;
+import be.imgn.mimir.MimirException;
+import be.imgn.mimir.SqlState;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
+import be.imgn.mimir.sql.ast.ReferentialAction;
 import be.imgn.mimir.sql.ast.Statement;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -316,7 +319,60 @@ final class StatementParser {
     private Statement.Reference reference() {
         QualifiedName table = queries.qualifiedName();
         List<String> columns = tokens.at(TokenKind.LPAREN) ? queries.nameList() : List.of();
-        return new Statement.Reference(table, columns);
+        ReferentialAction[] actions = {ReferentialAction.NO_ACTION, ReferentialAction.NO_ACTION};
+        boolean more = true;
+        while (more) {
+            if (tokens.accept(Keyword.ON)) {
+                boolean delete = tokens.accept(Keyword.DELETE);
+                if (!delete) {
+                    tokens.expect(Keyword.UPDATE);
+                }
+                actions[delete ? 0 : 1] = referentialAction();
+            } else {
+                more = referenceOption();
+            }
+        }
+        return new Statement.Reference(table, columns, actions[0], actions[1]);
+    }
+
+    private ReferentialAction referentialAction() {
+        ReferentialAction action = ReferentialAction.NO_ACTION;
+        if (tokens.accept(Keyword.SET)) {
+            action = tokens.accept(Keyword.NULL) ? ReferentialAction.SET_NULL : ReferentialAction.SET_DEFAULT;
+            if (action == ReferentialAction.SET_DEFAULT) {
+                tokens.expect(Keyword.DEFAULT);
+            }
+        } else if (tokens.acceptWord("cascade")) {
+            action = ReferentialAction.CASCADE;
+        } else if (tokens.acceptWord("restrict")) {
+            action = ReferentialAction.RESTRICT;
+        } else if (!tokens.acceptWord("no") || !tokens.acceptWord("action")) {
+            throw tokens.error();
+        }
+        return action;
+    }
+
+    /** Reads an option of a foreign key that changes nothing, if there is one; the others are not supported. */
+    private boolean referenceOption() {
+        int start = tokens.mark();
+        boolean read = false;
+        if (tokens.acceptWord("match")) {
+            read = tokens.acceptWord("simple") || unsupported("MATCH FULL and MATCH PARTIAL");
+        } else if (tokens.acceptWord("deferrable")) {
+            read = unsupported("deferrable constraints");
+        } else if (tokens.acceptWord("initially")) {
+            read = tokens.acceptWord("immediate") || unsupported("deferrable constraints");
+        } else {
+            read = tokens.accept(Keyword.NOT) && tokens.acceptWord("deferrable");
+        }
+        if (!read) {
+            tokens.reset(start);
+        }
+        return read;
+    }
+
+    private static boolean unsupported(String feature) {
+        throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, feature + " are not supported");
     }
 
     private Statement createIndex(boolean unique) {

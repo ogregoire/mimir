@@ -15,7 +15,6 @@ import be.imgn.mimir.tx.Versions;
 import be.imgn.mimir.type.KeyCodec;
 import be.imgn.mimir.type.RowCodec;
 import java.lang.foreign.MemorySegment;
-import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -26,7 +25,7 @@ import org.jspecify.annotations.Nullable;
  */
 final class TableWriter {
 
-    private static final long NO_CONFLICT = -2L;
+    private static final long NO_CONFLICT = KeySearch.NONE;
 
     private TableWriter() {}
 
@@ -66,8 +65,9 @@ final class TableWriter {
         Transaction transaction = context.transaction();
         for (int i = 0; i < keys.length; i++) {
             Index index = table.indexes().get(i);
-            long outcome =
-                    index.unique() && !hasNull(index, row) ? conflict(table, index, keys[i], transaction) : NO_CONFLICT;
+            long outcome = index.unique() && !hasNull(index, row)
+                    ? KeySearch.find(table, index, keys[i], transaction)
+                    : NO_CONFLICT;
             if (outcome == Versions.SETTLED && index == arbiter) {
                 throw transaction.conflict();
             }
@@ -125,7 +125,7 @@ final class TableWriter {
     static void index(Table table, Index index, Object[] row, long tid, boolean live, ExecContext context) {
         byte[] key = key(table, index, row);
         boolean checked = live && index.unique() && !hasNull(index, row);
-        if (checked && conflict(table, index, key, context.transaction()) != NO_CONFLICT) {
+        if (checked && KeySearch.find(table, index, key, context.transaction()) != NO_CONFLICT) {
             throw new MimirException(
                     SqlState.UNIQUE_VIOLATION, "could not create unique index \"" + index.name() + "\": duplicate key");
         }
@@ -168,36 +168,6 @@ final class TableWriter {
         return keys;
     }
 
-    /**
-     * Looks for a version with a key that exists for a writer: created by a committed transaction or by the writer, and
-     * deleted by nobody.
-     *
-     * @return {@link Versions#SETTLED} if there is one, the id of a transaction in progress whose end decides it, or
-     *     {@link #NO_CONFLICT}
-     */
-    private static long conflict(Table table, Index index, byte[] key, Transaction transaction) {
-        MemorySegment prefix = MemorySegment.ofArray(key);
-        BTreeCursor cursor = index.tree().seek(prefix);
-        long[] header = new long[2];
-        long[] again = new long[2];
-        while (cursor.next() && hasKey(cursor, prefix)) {
-            long tid = cursor.value();
-            boolean stored = Versions.header(table.heap(), tid, header);
-            long pending = stored ? Versions.pending(header[0], header[1], transaction) : Versions.SETTLED;
-            if (pending != Versions.SETTLED) {
-                return pending;
-            }
-            boolean stable = stored && Versions.header(table.heap(), tid, again) && Arrays.equals(header, again);
-            if (stored && !stable) {
-                return conflict(table, index, key, transaction);
-            }
-            if (stable && header[1] == TupleHeader.NONE && Arrays.equals(key, storedKey(table, index, tid))) {
-                return Versions.SETTLED;
-            }
-        }
-        return NO_CONFLICT;
-    }
-
     /** Whether the entry under a cursor is the given key followed by a tuple identifier. */
     static boolean hasKey(BTreeCursor cursor, MemorySegment key) {
         long length = key.byteSize();
@@ -205,14 +175,6 @@ final class TableWriter {
                 && MemorySegment.mismatch(
                                 cursor.page(), cursor.keyOffset(), cursor.keyOffset() + length, key, 0, length)
                         < 0;
-    }
-
-    /** The key of the version stored under an identifier, or null if there is none any more. */
-    private static byte @Nullable [] storedKey(Table table, Index index, long tid) {
-        byte[][] key = new byte[1][];
-        table.heap()
-                .read(tid, (page, offset, length) -> key[0] = key(table, index, decode(table, page, offset, length)));
-        return key[0];
     }
 
     private static boolean hasNull(Index index, Object[] row) {

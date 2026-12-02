@@ -155,8 +155,11 @@ public sealed interface Statement
      *
      * @param table the table name
      * @param columns the column names, possibly empty
+     * @param onDelete what happens to the referencing rows when the referenced row is deleted
+     * @param onUpdate what happens to the referencing rows when the referenced key changes
      */
-    record Reference(QualifiedName table, List<String> columns) {}
+    record Reference(
+            QualifiedName table, List<String> columns, ReferentialAction onDelete, ReferentialAction onUpdate) {}
 
     /** A table constraint. */
     sealed interface TableConstraint {}

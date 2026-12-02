@@ -1,0 +1,293 @@
+# Foreign keys: declaration, checks on both sides, and what definitions may no longer do.
+
+statement ok
+CREATE TABLE author (id INT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE)
+
+statement ok
+CREATE TABLE book (id INT PRIMARY KEY, author_id INT REFERENCES author, title TEXT)
+
+statement ok
+INSERT INTO author VALUES (1, 'Ada', 'A'), (2, 'Bob', 'B'), (3, 'Cy', NULL)
+
+# ---------------------------------------------------------------- declaration
+
+statement error 42P01
+CREATE TABLE bad (a INT REFERENCES nowhere)
+
+statement error 42703
+CREATE TABLE bad (a INT REFERENCES author (nothing))
+
+statement error 42703
+CREATE TABLE bad (a INT, FOREIGN KEY (b) REFERENCES author (id))
+
+# The referenced columns must be a primary key or a unique constraint.
+statement error 42830
+CREATE TABLE bad (a TEXT REFERENCES author (name))
+
+statement error 42830
+CREATE TABLE bad (a INT, b INT, FOREIGN KEY (a, b) REFERENCES author (id))
+
+statement ok
+CREATE TABLE no_key (a INT)
+
+statement error 42830
+CREATE TABLE bad (a INT REFERENCES no_key)
+
+statement error 42804
+CREATE TABLE bad (a TEXT REFERENCES author (id))
+
+statement error 42701
+CREATE TABLE bad (a INT, b INT, FOREIGN KEY (a, a) REFERENCES author (id))
+
+statement error 0A000
+CREATE TABLE bad (a INT REFERENCES author DEFERRABLE)
+
+statement error 0A000
+CREATE TABLE bad (a INT REFERENCES author INITIALLY DEFERRED)
+
+statement error 0A000
+CREATE TABLE bad (a INT REFERENCES author MATCH FULL)
+
+statement error 42601
+CREATE TABLE bad (a INT REFERENCES author ON DELETE EXPLODE)
+
+# Nothing of a failed definition stays.
+statement error 42P01
+SELECT * FROM bad
+
+# Options that change nothing, and integer columns of different sizes.
+statement ok
+CREATE TABLE options (a BIGINT NOT NULL REFERENCES author (id) MATCH SIMPLE ON UPDATE NO ACTION ON DELETE RESTRICT NOT DEFERRABLE INITIALLY IMMEDIATE NOT NULL)
+
+statement ok
+DROP TABLE options
+
+# ---------------------------------------------------------------- the referencing side
+
+statement ok
+INSERT INTO book VALUES (10, 1, 'Notes'), (11, 2, 'Bricks'), (12, NULL, 'Anonymous')
+
+statement error 23503
+INSERT INTO book VALUES (13, 99, 'Orphan')
+
+statement error 23503
+UPDATE book SET author_id = 99 WHERE id = 10
+
+statement count 1
+UPDATE book SET author_id = 3 WHERE id = 10
+
+statement count 1
+UPDATE book SET author_id = NULL WHERE id = 10
+
+statement count 1
+UPDATE book SET author_id = 1, title = 'Notes, 2nd' WHERE id = 10
+
+# An update that leaves the key alone is not checked again, and a failed statement changes nothing.
+statement count 3
+UPDATE book SET title = title || '.'
+
+statement error 23503
+INSERT INTO book VALUES (14, 1, 'Fine'), (15, 99, 'Orphan')
+
+statement error 23503
+INSERT INTO book VALUES (16, 99, 'Orphan') ON CONFLICT (id) DO NOTHING
+
+statement error 23503
+INSERT INTO book VALUES (11, 2, 'Bricks') ON CONFLICT (id) DO UPDATE SET author_id = 99
+
+query
+SELECT id, author_id, title FROM book ORDER BY id
+----
+10|1|Notes, 2nd.
+11|2|Bricks.
+12|NULL|Anonymous.
+
+# ---------------------------------------------------------------- the referenced side
+
+statement error 23503
+DELETE FROM author WHERE id = 1
+
+statement error 23503
+UPDATE author SET id = 7 WHERE id = 2
+
+statement error 23503
+DELETE FROM author
+
+# A row nobody references, and columns outside the key, can change.
+statement count 1
+DELETE FROM author WHERE id = 3
+
+statement count 2
+UPDATE author SET name = upper(name)
+
+# ---------------------------------------------------------------- transactions
+
+statement ok
+BEGIN
+
+statement count 1
+INSERT INTO author VALUES (4, 'Dee', 'D')
+
+statement count 1
+INSERT INTO book VALUES (20, 4, 'Drafts')
+
+statement ok
+SAVEPOINT s
+
+statement count 1
+DELETE FROM book WHERE id = 20
+
+statement count 1
+DELETE FROM author WHERE id = 4
+
+statement ok
+ROLLBACK TO s
+
+statement error 23503
+DELETE FROM author WHERE id = 4
+
+statement ok
+ROLLBACK
+
+query
+SELECT count(*) FROM author WHERE id = 4
+----
+0
+
+# What a transaction deleted itself no longer references anything.
+statement ok
+BEGIN
+
+statement count 1
+DELETE FROM book WHERE author_id = 2
+
+statement count 1
+DELETE FROM author WHERE id = 2
+
+statement ok
+COMMIT
+
+statement ok
+INSERT INTO author VALUES (2, 'BOB', 'B')
+
+statement ok
+INSERT INTO book VALUES (11, 2, 'Bricks.')
+
+# ---------------------------------------------------------------- several columns, unique keys, RESTRICT
+
+statement ok
+CREATE TABLE room (building TEXT, number INT, seats INT, PRIMARY KEY (building, number))
+
+# The key is named in another order than the index has it.
+statement ok
+CREATE TABLE booking (id INT PRIMARY KEY, number INT, building TEXT, FOREIGN KEY (number, building) REFERENCES room (number, building))
+
+statement ok
+INSERT INTO room VALUES ('north', 1, 10), ('north', 2, 20), ('south', 1, 30)
+
+statement ok
+INSERT INTO booking VALUES (1, 1, 'north'), (2, 1, 'south'), (3, NULL, 'west'), (4, 9, NULL)
+
+statement error 23503
+INSERT INTO booking VALUES (5, 2, 'south')
+
+statement error 23503
+DELETE FROM room WHERE building = 'south'
+
+statement count 1
+DELETE FROM room WHERE number = 2
+
+statement error 23503
+UPDATE room SET building = 'east' WHERE building = 'north'
+
+# A foreign key to a unique constraint, and one that refuses at once.
+statement ok
+CREATE TABLE badge (id INT PRIMARY KEY, code TEXT REFERENCES author (code) ON UPDATE RESTRICT ON DELETE RESTRICT)
+
+statement ok
+INSERT INTO badge VALUES (1, 'A'), (2, NULL)
+
+statement error 23503
+INSERT INTO badge VALUES (3, 'Z')
+
+statement error 23503
+UPDATE author SET code = 'AA' WHERE id = 1
+
+statement error 23503
+DELETE FROM author WHERE code = 'A'
+
+# ---------------------------------------------------------------- a table that references itself
+
+statement ok
+CREATE TABLE node (id INT PRIMARY KEY, parent INT REFERENCES node)
+
+# Checks wait for the end of the statement: a row may come before the row it references.
+statement ok
+INSERT INTO node VALUES (2, 1), (1, NULL), (3, 2), (4, 4)
+
+statement error 23503
+INSERT INTO node VALUES (5, 6)
+
+statement error 23503
+DELETE FROM node WHERE id = 1
+
+statement error 23503
+UPDATE node SET id = id + 10 WHERE id = 2
+
+statement count 4
+UPDATE node SET id = id + 10, parent = parent + 10
+
+statement count 2
+DELETE FROM node WHERE id IN (12, 13)
+
+statement count 2
+DELETE FROM node
+
+# ---------------------------------------------------------------- definitions
+
+statement error 2BP01
+DROP TABLE author
+
+statement error 2BP01
+DROP TABLE room
+
+statement error 2BP01
+DROP INDEX author_pkey
+
+statement error 2BP01
+DROP INDEX author_code_key
+
+statement error 0A000
+TRUNCATE author
+
+statement ok
+TRUNCATE node
+
+statement ok
+TRUNCATE booking
+
+# The referencing tables can go, alone or together with what they reference.
+statement ok
+DROP TABLE booking
+
+statement ok
+DROP TABLE room
+
+statement ok
+DROP TABLE badge, node
+
+# ---------------------------------------------------------------- after a restart
+
+reopen
+
+statement error 23503
+INSERT INTO book VALUES (30, 99, 'Orphan')
+
+statement error 23503
+DELETE FROM author WHERE id = 1
+
+statement error 2BP01
+DROP TABLE author
+
+statement ok
+DROP TABLE author, book

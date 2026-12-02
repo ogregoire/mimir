@@ -25,9 +25,12 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongConsumer;
@@ -66,6 +69,7 @@ public final class Catalog {
     private final Map<String, Index> indexes = new ConcurrentHashMap<>();
     private final AtomicLong generation = new AtomicLong();
     private final long nextXid;
+    private volatile Referencing referencing = new Referencing(-1, Map.of());
 
     private Catalog(BufferPool pool, HeapFile heap, long nextXid) {
         this.pool = pool;
@@ -183,6 +187,8 @@ public final class Catalog {
             boolean[] ascending = new boolean[key.columns().length];
             createIndex(key.indexName(), table, key.columns(), ascending, true, transaction);
         }
+        table.foreignKeys(ForeignKeys.resolve(table, parsed.foreignKeys(), tables::get));
+        generation.incrementAndGet();
         return table;
     }
 
@@ -238,6 +244,68 @@ public final class Catalog {
         });
         tables.remove(table.name());
         generation.incrementAndGet();
+    }
+
+    /**
+     * Returns the foreign keys that reference a table, its own included.
+     *
+     * @param table the referenced table
+     * @return the keys, of any table, whose referenced table it is
+     */
+    public List<ForeignKey> referencing(Table table) {
+        Referencing current = referencing;
+        long now = generation.get();
+        if (current.generation() != now) {
+            Map<String, List<ForeignKey>> keys = new HashMap<>();
+            for (Table each : tables.values()) {
+                for (ForeignKey key : each.foreignKeys()) {
+                    keys.computeIfAbsent(key.referencedTable(), name -> new ArrayList<>())
+                            .add(key);
+                }
+            }
+            current = new Referencing(now, keys);
+            referencing = current;
+        }
+        return current.keys().getOrDefault(table.name(), List.of());
+    }
+
+    /**
+     * Checks that tables can be dropped together: no table outside them may reference one of them.
+     *
+     * @param dropped the tables a statement drops
+     * @throws MimirException with SQLSTATE 2BP01 if another table has a foreign key to one of them
+     */
+    public void requireDroppable(Collection<Table> dropped) {
+        Set<String> names = new HashSet<>();
+        dropped.forEach(table -> names.add(table.name()));
+        for (Table table : dropped) {
+            for (ForeignKey key : referencing(table)) {
+                if (!names.contains(key.table())) {
+                    throw new MimirException(
+                            SqlState.DEPENDENT_OBJECTS_STILL_EXIST,
+                            "cannot drop table \"" + table.name() + "\" because constraint \"" + key.name()
+                                    + "\" on table \"" + key.table() + "\" depends on it");
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks that an index can be dropped: no foreign key may rely on it for the key it references.
+     *
+     * @param index the index a statement drops
+     * @throws MimirException with SQLSTATE 2BP01 if a foreign key references the key the index enforces
+     */
+    public void requireDroppable(Index index) {
+        Table table = tables.get(index.table());
+        for (ForeignKey key : table == null ? List.<ForeignKey>of() : referencing(table)) {
+            if (key.referencedIndex().equals(index.name())) {
+                throw new MimirException(
+                        SqlState.DEPENDENT_OBJECTS_STILL_EXIST,
+                        "cannot drop index \"" + index.name() + "\" because constraint \"" + key.name()
+                                + "\" on table \"" + key.table() + "\" depends on it");
+            }
+        }
     }
 
     /**
@@ -353,13 +421,14 @@ public final class Catalog {
 
     /** Rebuilds the in-memory catalog from the catalog heap: tables first, then their indexes. */
     private void load() {
+        Map<Table, List<Statement.ForeignKey>> declared = new HashMap<>();
         List<Object[]> indexRows = new ArrayList<>();
         List<Long> indexTids = new ArrayList<>();
         HeapCursor cursor = heap.cursor();
         while (cursor.next()) {
             Object[] row = RowCodec.decode(cursor.page(), cursor.offset(), cursor.length(), ROW_TYPES);
             if (KIND_TABLE.equals(row[ROW_KIND])) {
-                loadTable(row, cursor.tid());
+                loadTable(row, cursor.tid(), declared);
             } else {
                 indexRows.add(row);
                 indexTids.add(cursor.tid());
@@ -368,13 +437,17 @@ public final class Catalog {
         for (int i = 0; i < indexRows.size(); i++) {
             loadIndex(indexRows.get(i), indexTids.get(i));
         }
+        declared.forEach((table, keys) -> table.foreignKeys(ForeignKeys.resolve(table, keys, tables::get)));
     }
 
-    private void loadTable(Object[] row, long tid) {
+    private void loadTable(Object[] row, long tid, Map<Table, List<Statement.ForeignKey>> declared) {
         Statement.CreateTable definition = (Statement.CreateTable) SqlParser.parse((String) row[ROW_SQL]);
         String name = localName(definition.name());
         HeapFile tableHeap = HeapFile.open(pool, (Long) row[ROW_ROOT]);
-        tables.put(name, TableDefinition.of(name, definition).build(tableHeap, tid));
+        TableDefinition parsed = TableDefinition.of(name, definition);
+        Table table = parsed.build(tableHeap, tid);
+        tables.put(name, table);
+        declared.put(table, parsed.foreignKeys());
     }
 
     private void loadIndex(Object[] row, long tid) {
@@ -396,6 +469,14 @@ public final class Catalog {
     private static String quote(String identifier) {
         return '"' + identifier.replace("\"", "\"\"") + '"';
     }
+
+    /**
+     * The foreign keys by the table they reference, as of a generation of the catalog.
+     *
+     * @param generation the generation the map was computed at
+     * @param keys the keys by referenced table name
+     */
+    private record Referencing(long generation, Map<String, List<ForeignKey>> keys) {}
 
     /** Undoes the creation of an object: its catalog row goes, and it is forgotten in memory. */
     private final class Unrecord implements Undo {

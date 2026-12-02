@@ -1,0 +1,236 @@
+package be.imgn.mimir.exec;
+
+import be.imgn.mimir.DataType;
+import be.imgn.mimir.catalog.Index;
+import be.imgn.mimir.catalog.Table;
+import be.imgn.mimir.storage.BTreeCursor;
+import be.imgn.mimir.storage.HeapCursor;
+import be.imgn.mimir.tx.Transaction;
+import be.imgn.mimir.tx.TupleHeader;
+import be.imgn.mimir.tx.Versions;
+import be.imgn.mimir.type.KeyCodec;
+import java.lang.foreign.MemorySegment;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Finds the rows with a key that exist for a writer, as unique and foreign keys need: among every stored version,
+ * whoever can see it, those created by a committed transaction or by the writer and deleted by nobody. A version that a
+ * transaction in progress created or deleted decides nothing until that transaction ends.
+ */
+final class KeySearch {
+
+    /** Returned by {@link #find} when no version has the key. */
+    static final long NONE = -2L;
+
+    private KeySearch() {}
+
+    /**
+     * Looks in an index for a version with exactly a key that exists for a writer.
+     *
+     * @return {@link Versions#SETTLED} if there is one, the id of a transaction in progress whose end decides it, or
+     *     {@link #NONE}
+     */
+    static long find(Table table, Index index, byte[] key, Transaction transaction) {
+        MemorySegment prefix = MemorySegment.ofArray(key);
+        BTreeCursor cursor = index.tree().seek(prefix);
+        long[] header = new long[2];
+        long[] again = new long[2];
+        while (cursor.next() && TableWriter.hasKey(cursor, prefix)) {
+            long tid = cursor.value();
+            boolean stored = Versions.header(table.heap(), tid, header);
+            long pending = stored ? Versions.pending(header[0], header[1], transaction) : Versions.SETTLED;
+            if (pending != Versions.SETTLED) {
+                return pending;
+            }
+            boolean stable = stored && Versions.header(table.heap(), tid, again) && Arrays.equals(header, again);
+            if (stored && !stable) {
+                return find(table, index, key, transaction);
+            }
+            if (stable && header[1] == TupleHeader.NONE && Arrays.equals(key, storedKey(table, index, tid))) {
+                return Versions.SETTLED;
+            }
+        }
+        return NONE;
+    }
+
+    /** Tells whether a row with a key exists for a writer, after waiting for the transactions that decide it. */
+    static boolean exists(Table table, Index index, byte[] key, Transaction transaction) {
+        long found = find(table, index, key, transaction);
+        while (found != NONE && found != Versions.SETTLED) {
+            transaction.awaitEnd(found);
+            found = find(table, index, key, transaction);
+        }
+        return found == Versions.SETTLED;
+    }
+
+    /**
+     * Returns the rows of a table that exist for a writer and hold given values in given columns, after waiting for the
+     * transactions that decide it. An index that starts with the columns is used if the table has one; otherwise every
+     * version of the table is read.
+     *
+     * @param table the table to search
+     * @param columns the columns to compare
+     * @param values the value wanted in each of them, none null
+     */
+    static List<Row> rows(Table table, int[] columns, Object[] values, Transaction transaction) {
+        byte[] wanted = encode(table, columns, values);
+        Index index = leading(table, columns);
+        List<Row> rows = new ArrayList<>();
+        long pending = index != null
+                ? byIndex(table, index, columns, values, wanted, rows, transaction)
+                : byHeap(table, columns, wanted, rows, transaction);
+        while (pending != Versions.SETTLED) {
+            transaction.awaitEnd(pending);
+            rows.clear();
+            pending = index != null
+                    ? byIndex(table, index, columns, values, wanted, rows, transaction)
+                    : byHeap(table, columns, wanted, rows, transaction);
+        }
+        return rows;
+    }
+
+    /** The key of a row's values in some columns, comparable byte for byte whatever index holds them. */
+    static byte[] encode(Table table, int[] columns, @Nullable Object[] values) {
+        DataType[] types = new DataType[columns.length];
+        for (int i = 0; i < columns.length; i++) {
+            types[i] = table.types()[columns[i]];
+        }
+        return KeyCodec.encode(values, columns.length, types, new boolean[columns.length]);
+    }
+
+    /** The values a row holds in some columns. */
+    static @Nullable Object[] values(Object[] row, int[] columns) {
+        Object[] values = new Object[columns.length];
+        for (int i = 0; i < columns.length; i++) {
+            values[i] = row[columns[i]];
+        }
+        return values;
+    }
+
+    private static long byIndex(
+            Table table, Index index, int[] columns, Object[] values, byte[] wanted, List<Row> rows, Transaction tx) {
+        int width = columns.length;
+        Object[] ordered = new Object[width];
+        DataType[] types = new DataType[width];
+        boolean[] descending = new boolean[width];
+        for (int i = 0; i < width; i++) {
+            for (int j = 0; j < width; j++) {
+                if (columns[j] == index.column(i)) {
+                    ordered[i] = values[j];
+                }
+            }
+            types[i] = table.types()[index.column(i)];
+            descending[i] = index.descending(i);
+        }
+        MemorySegment prefix = MemorySegment.ofArray(KeyCodec.encode(ordered, width, types, descending));
+        BTreeCursor cursor = index.tree().seek(prefix);
+        Version version = new Version();
+        while (cursor.next() && startsWith(cursor, prefix)) {
+            long tid = cursor.value();
+            boolean stored =
+                    table.heap().read(tid, (page, offset, length) -> version.read(table, page, offset, length));
+            long pending = stored ? version.judge(tid, table, columns, wanted, rows, tx) : Versions.SETTLED;
+            if (pending != Versions.SETTLED) {
+                return pending;
+            }
+        }
+        return Versions.SETTLED;
+    }
+
+    private static long byHeap(Table table, int[] columns, byte[] wanted, List<Row> rows, Transaction tx) {
+        HeapCursor cursor = table.heap().cursor();
+        Version version = new Version();
+        while (cursor.next()) {
+            version.read(table, cursor.page(), cursor.offset(), cursor.length());
+            long pending = version.judge(cursor.tid(), table, columns, wanted, rows, tx);
+            if (pending != Versions.SETTLED) {
+                return pending;
+            }
+        }
+        return Versions.SETTLED;
+    }
+
+    /** An index whose first key columns are the given columns, in any order, or null. */
+    private static @Nullable Index leading(Table table, int[] columns) {
+        for (Index index : table.indexes()) {
+            boolean usable = index.width() >= columns.length;
+            for (int i = 0; usable && i < columns.length; i++) {
+                int column = index.column(i);
+                usable = Arrays.stream(columns).anyMatch(each -> each == column);
+            }
+            if (usable) {
+                return index;
+            }
+        }
+        return null;
+    }
+
+    private static boolean startsWith(BTreeCursor cursor, MemorySegment prefix) {
+        long length = prefix.byteSize();
+        return cursor.keyLength() >= length
+                && MemorySegment.mismatch(
+                                cursor.page(), cursor.keyOffset(), cursor.keyOffset() + length, prefix, 0, length)
+                        < 0;
+    }
+
+    /** The key of the version stored under an identifier, or null if there is none any more. */
+    private static byte @Nullable [] storedKey(Table table, Index index, long tid) {
+        byte[][] key = new byte[1][];
+        table.heap()
+                .read(
+                        tid,
+                        (page, offset, length) -> key[0] =
+                                TableWriter.key(table, index, TableWriter.decode(table, page, offset, length)));
+        return key[0];
+    }
+
+    /** A row found. */
+    static final class Row {
+        private final long tid;
+        private final Object[] values;
+
+        Row(long tid, Object[] values) {
+            this.tid = tid;
+            this.values = values;
+        }
+
+        /** The identifier of its version. */
+        long tid() {
+            return tid;
+        }
+
+        /** Its values. */
+        Object[] values() {
+            return values;
+        }
+    }
+
+    /** A stored version, read in one go so that its header and its values belong together. */
+    private static final class Version {
+        private long xmin;
+        private long xmax;
+        private Object[] values = new Object[0];
+
+        void read(Table table, MemorySegment page, long offset, int length) {
+            xmin = TupleHeader.xmin(page, offset);
+            xmax = TupleHeader.xmax(page, offset);
+            values = TableWriter.decode(table, page, offset, length);
+        }
+
+        /** Adds the version to the rows if it has the key and exists; returns the transaction it depends on. */
+        long judge(long tid, Table table, int[] columns, byte[] wanted, List<Row> rows, Transaction transaction) {
+            @Nullable Object[] key = KeySearch.values(values, columns);
+            if (Arrays.asList(key).contains(null) || !Arrays.equals(wanted, encode(table, columns, key))) {
+                return Versions.SETTLED;
+            }
+            long pending = Versions.pending(xmin, xmax, transaction);
+            if (pending == Versions.SETTLED && xmax == TupleHeader.NONE) {
+                rows.add(new Row(tid, values));
+            }
+            return pending;
+        }
+    }
+}

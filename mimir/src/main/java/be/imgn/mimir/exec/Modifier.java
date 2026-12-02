@@ -6,6 +6,7 @@ import be.imgn.mimir.SqlState;
 import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.catalog.Catalog;
 import be.imgn.mimir.catalog.Column;
+import be.imgn.mimir.catalog.ForeignKey;
 import be.imgn.mimir.catalog.Table;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.Query;
@@ -36,7 +37,8 @@ final class Modifier {
         int[] targets = targets(table, insert.columns(), source.types().size());
         Eval[] defaults = defaults(table, targets);
         RowRules rules = new RowRules(table, params);
-        ConflictHandler conflicts = new ConflictHandler(table, insert.onConflict(), rules, planner);
+        Referential referential = new Referential(catalog);
+        ConflictHandler conflicts = new ConflictHandler(table, insert.onConflict(), rules, planner, referential);
         Returning returning = new Returning(table, table.name(), insert.returning(), params);
         Executor.requireParameters(params.count(), values);
         long count = 0;
@@ -55,6 +57,7 @@ final class Modifier {
                 returning.add(stored, values);
             }
         }
+        referential.finish(context);
         return returning.outcome(count);
     }
 
@@ -167,6 +170,7 @@ final class Modifier {
         Returning returning = new Returning(table, qualifier, update.returning(), params);
         Executor.requireParameters(params.count(), values);
         List<Match> matches = matches(table, qualifier, update.where(), condition, context);
+        Referential referential = new Referential(catalog);
         long count = 0;
         for (Match match : matches) {
             Object[] row = match.row().clone();
@@ -177,8 +181,10 @@ final class Modifier {
             if (TableWriter.update(table, match.tid(), row, context) >= 0) {
                 count++;
                 returning.add(row, values);
+                referential.written(table, match.row(), row, context);
             }
         }
+        referential.finish(context);
         return returning.outcome(count);
     }
 
@@ -196,18 +202,29 @@ final class Modifier {
         Returning returning = new Returning(table, qualifier, delete.returning(), params);
         Executor.requireParameters(params.count(), values);
         List<Match> matches = matches(table, qualifier, delete.where(), condition, context);
+        Referential referential = new Referential(catalog);
         long count = 0;
         for (Match match : matches) {
             if (TableWriter.delete(table, match.tid(), context)) {
                 count++;
                 returning.add(match.row(), values);
+                referential.written(table, match.row(), null, context);
             }
         }
+        referential.finish(context);
         return returning.outcome(count);
     }
 
     Outcome truncate(Statement.Truncate truncate, ExecContext context) {
         Table table = catalog.requireTable(truncate.table());
+        for (ForeignKey key : catalog.referencing(table)) {
+            if (!key.table().equals(table.name())) {
+                throw new MimirException(
+                        SqlState.FEATURE_NOT_SUPPORTED,
+                        "cannot truncate table \"" + table.name() + "\" referenced in foreign key constraint \""
+                                + key.name() + "\" of table \"" + key.table() + "\"");
+            }
+        }
         for (Match match : matches(table, table.name(), null, null, context)) {
             TableWriter.delete(table, match.tid(), context);
         }

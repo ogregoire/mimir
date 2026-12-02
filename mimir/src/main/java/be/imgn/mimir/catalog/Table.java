@@ -31,6 +31,7 @@ public final class Table {
     private final AtomicLong garbage = new AtomicLong();
     private volatile long versions;
     private volatile @Nullable String primaryKeyIndex;
+    private volatile List<ForeignKey> foreignKeys = List.of();
 
     Table(String name, List<Column> columns, List<Expr> checks, HeapFile heap, long catalogTid) {
         this.name = name;
@@ -176,6 +177,19 @@ public final class Table {
     Table primaryKeyIndex(@Nullable String index) {
         primaryKeyIndex = index;
         return this;
+    }
+
+    /**
+     * Returns the foreign keys this table holds.
+     *
+     * @return the keys that reference other tables, or this one
+     */
+    public List<ForeignKey> foreignKeys() {
+        return foreignKeys;
+    }
+
+    void foreignKeys(List<ForeignKey> keys) {
+        foreignKeys = keys;
     }
 
     long catalogTid() {

@@ -6,10 +6,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import be.imgn.mimir.DataType;
 import be.imgn.mimir.MimirException;
+import be.imgn.mimir.SqlState;
 import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
+import be.imgn.mimir.sql.ast.ReferentialAction;
 import be.imgn.mimir.sql.ast.Statement;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -154,6 +156,34 @@ class StatementParserTest {
         assertThat(create.constraints()).hasSize(3);
         assertThat(create.constraints().get(0)).isEqualTo(new Statement.Unique("uq", List.of("customer_id", "code")));
         assertThat(create.constraints().get(2)).isInstanceOf(Statement.ForeignKey.class);
+    }
+
+    @Test
+    void foreignKeyActions() {
+        Statement.CreateTable create = (Statement.CreateTable) SqlParser.parse("""
+                CREATE TABLE c (
+                    a INT REFERENCES p ON DELETE CASCADE ON UPDATE SET NULL NOT NULL,
+                    b INT REFERENCES p (id) MATCH SIMPLE ON UPDATE restrict NOT DEFERRABLE INITIALLY IMMEDIATE,
+                    action INT,
+                    FOREIGN KEY (a, b) REFERENCES q (x, y) ON DELETE SET DEFAULT ON UPDATE NO ACTION
+                )
+                """);
+
+        Statement.ColumnDef a = create.columns().get(0);
+        assertThat(a.notNull()).isTrue();
+        assertThat(requireNonNull(a.references()).onDelete()).isEqualTo(ReferentialAction.CASCADE);
+        assertThat(requireNonNull(a.references()).onUpdate()).isEqualTo(ReferentialAction.SET_NULL);
+        Statement.Reference b = requireNonNull(create.columns().get(1).references());
+        assertThat(b.onDelete()).isEqualTo(ReferentialAction.NO_ACTION);
+        assertThat(b.onUpdate()).isEqualTo(ReferentialAction.RESTRICT);
+        assertThat(create.columns().get(2).name()).isEqualTo("action");
+        Statement.ForeignKey key = (Statement.ForeignKey) create.constraints().get(0);
+        assertThat(key.references().onDelete()).isEqualTo(ReferentialAction.SET_DEFAULT);
+        assertThat(key.references().onUpdate()).isEqualTo(ReferentialAction.NO_ACTION);
+        assertThatThrownBy(() -> SqlParser.parse("CREATE TABLE c (a INT REFERENCES p DEFERRABLE)"))
+                .hasFieldOrPropertyWithValue("sqlState", SqlState.FEATURE_NOT_SUPPORTED);
+        assertThatThrownBy(() -> SqlParser.parse("CREATE TABLE c (a INT REFERENCES p ON DELETE NO)"))
+                .hasFieldOrPropertyWithValue("sqlState", SqlState.SYNTAX_ERROR);
     }
 
     @Test

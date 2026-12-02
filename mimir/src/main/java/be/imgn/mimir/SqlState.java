@@ -69,6 +69,12 @@ public final class SqlState {
     /** A NOT NULL column received a null. */
     public static final String NOT_NULL_VIOLATION = "23502";
 
+    /** A foreign key cannot be declared as given. */
+    public static final String INVALID_FOREIGN_KEY = "42830";
+
+    /** An object cannot be dropped because others depend on it. */
+    public static final String DEPENDENT_OBJECTS_STILL_EXIST = "2BP01";
+
     /** A foreign key constraint is violated. */
     public static final String FOREIGN_KEY_VIOLATION = "23503";
 

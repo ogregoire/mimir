@@ -11,7 +11,7 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 - **Types**: `BOOLEAN`, `SMALLINT`, `INTEGER`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `NUMERIC(p, s)`,
   `TEXT`/`VARCHAR(n)`, `BYTEA`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID`; `SERIAL`/`BIGSERIAL`.
 - **DDL**: `CREATE TABLE [IF NOT EXISTS]` with `NOT NULL`, `DEFAULT`, `PRIMARY KEY`, `UNIQUE`, `CHECK`,
-  identity columns; `DROP TABLE [IF EXISTS]`; `CREATE [UNIQUE] INDEX [IF NOT EXISTS]`, `DROP INDEX [IF EXISTS]`.
+  `REFERENCES` / `FOREIGN KEY` (see *Foreign keys*), identity columns; `DROP TABLE [IF EXISTS]`; `CREATE [UNIQUE] INDEX [IF NOT EXISTS]`, `DROP INDEX [IF EXISTS]`.
 - **DML**: `INSERT ... VALUES | query | DEFAULT VALUES`, `ON CONFLICT [(columns)] DO NOTHING | DO UPDATE SET ... [WHERE]`
   (the target names the columns of a unique index; `excluded` is the proposed row), `UPDATE`, `DELETE`,
   `TRUNCATE`, all with `RETURNING`.
@@ -27,6 +27,12 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `trim`/`ltrim`/`rtrim`, `substr`/`substring`, `replace`, `abs`, `round`, `floor`, `ceil`/`ceiling`,
   `sqrt`, `now`.
 - **Aggregates**: `count(*)`, `count`, `sum`, `avg`, `min`, `max`, each with `DISTINCT`.
+- **Foreign keys**, declared in `CREATE TABLE` on a column (`REFERENCES t [(c)]`) or as a table
+  constraint (`FOREIGN KEY (a, b) REFERENCES t [(x, y)]`). The referenced columns are the primary
+  key when none are named, and must be exactly a primary key or a unique constraint. A row whose
+  key has a null column references nothing (`MATCH SIMPLE`). `ON DELETE` and `ON UPDATE` take
+  `NO ACTION` (the default, checked when the statement ends) or `RESTRICT` (checked at once);
+  violations raise `23503`.
 - `EXPLAIN query`.
 - **Catalog**, read-only: `information_schema.tables` (`table_catalog`, `table_schema`,
   `table_name`, `table_type`), `information_schema.columns` (`table_catalog`, `table_schema`,
@@ -57,9 +63,9 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 - Identity values handed out are not given back when a transaction rolls back (as PostgreSQL
   sequences).
 
-## Parsed only (raise `0A000` when executed)
+## Grammar
 
-Foreign keys. The full grammar the parser accepts:
+The full grammar the parser accepts:
 
 - Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,
   `UNION/INTERSECT/EXCEPT [ALL]` (`INTERSECT` binds tighter), `ORDER BY ... [ASC|DESC] [NULLS FIRST|LAST]`,

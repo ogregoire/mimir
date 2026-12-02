@@ -19,6 +19,7 @@ final class TableDefinition {
     private final List<Column> columns = new ArrayList<>();
     private final List<Expr> checks = new ArrayList<>();
     private final List<Key> keys = new ArrayList<>();
+    private final List<Statement.ForeignKey> foreignKeys = new ArrayList<>();
     private boolean hasPrimaryKey;
 
     private TableDefinition(String name) {
@@ -49,6 +50,11 @@ final class TableDefinition {
         return keys;
     }
 
+    /** The foreign keys as declared, those of columns first; they are resolved once the table's indexes exist. */
+    List<Statement.ForeignKey> foreignKeys() {
+        return foreignKeys;
+    }
+
     Table build(HeapFile heap, long catalogTid) {
         return new Table(name, columns, checks, heap, catalogTid)
                 .primaryKeyIndex(hasPrimaryKey ? name + PRIMARY_SUFFIX : null);
@@ -66,7 +72,7 @@ final class TableDefinition {
 
     private void addColumn(Statement.ColumnDef column, boolean inPrimaryKey) {
         if (column.references() != null) {
-            throw unsupportedForeignKey();
+            foreignKeys.add(new Statement.ForeignKey(null, List.of(column.name()), column.references()));
         }
         boolean notNull = column.notNull() || column.primaryKey() || column.identity() || inPrimaryKey;
         columns.add(new Column(
@@ -95,7 +101,7 @@ final class TableDefinition {
         } else if (constraint instanceof Statement.Check check) {
             checks.add(check.condition());
         } else {
-            throw unsupportedForeignKey();
+            foreignKeys.add((Statement.ForeignKey) constraint);
         }
     }
 
@@ -124,10 +130,6 @@ final class TableDefinition {
             }
         }
         throw new MimirException(SqlState.UNDEFINED_COLUMN, "column \"" + column + "\" named in key does not exist");
-    }
-
-    private static MimirException unsupportedForeignKey() {
-        return new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "foreign keys are not supported yet");
     }
 
     /** A primary key or unique constraint, enforced by a unique index. */

@@ -157,7 +157,7 @@ class StatementTest {
         assertThatThrownBy(() -> rows("SELECT 1 / (n - 1) FROM t"))
                 .isInstanceOf(SQLDataException.class)
                 .hasFieldOrPropertyWithValue("SQLState", "22012");
-        assertThatThrownBy(() -> run("CREATE TABLE u (a INT REFERENCES t (id))"))
+        assertThatThrownBy(() -> run("CREATE TABLE u (a INT REFERENCES t (id) DEFERRABLE)"))
                 .isInstanceOf(SQLFeatureNotSupportedException.class);
         assertThatThrownBy(() -> connection.prepareCall("{call f()}"))
                 .isInstanceOf(SQLFeatureNotSupportedException.class);
