@@ -8,7 +8,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -19,12 +21,15 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * <p>A script is a sequence of blocks separated by blank lines. The first line of a block is a directive:
  * {@code statement ok}, {@code statement count N}, {@code statement error SQLSTATE}, {@code query} (SQL, a line of four
- * dashes, then the expected rows with {@code |} between values), or {@code reopen}. Lines starting with {@code #} are
- * comments.
+ * dashes, then the expected rows with {@code |} between values), {@code reopen}, or {@code session NAME}, which makes
+ * the following blocks run in another session of the same database, opened when first named ({@code main} is the one a
+ * script starts in). Lines starting with {@code #} are comments.
  */
 class SqlScriptTest {
 
     private static final Path SCRIPTS = Path.of("src", "test", "resources", "sql");
+    private static final String MAIN_SESSION = "main";
+    private static final String SESSION_DIRECTIVE = "session ";
 
     @TempDir
     Path temp;
@@ -44,16 +49,24 @@ class SqlScriptTest {
         Path directory = Files.createTempDirectory(temp, "db");
         Database database = Mimir.open(directory);
         try {
+            Map<String, Session> sessions = new HashMap<>();
             Session session = database.connect();
+            sessions.put(MAIN_SESSION, session);
             int line = 1;
             for (String block : Files.readString(file).split("\n[ \t]*\n", -1)) {
                 String trimmed = block.strip();
                 if (!trimmed.isEmpty() && !trimmed.lines().allMatch(l -> l.startsWith("#"))) {
                     String where = file.getFileName() + ":" + (line + leadingComments(block));
+                    Database opened = database;
                     if ("reopen".equals(trimmed)) {
                         database.close();
                         database = Mimir.open(directory);
                         session = database.connect();
+                        sessions.clear();
+                        sessions.put(MAIN_SESSION, session);
+                    } else if (trimmed.startsWith(SESSION_DIRECTIVE)) {
+                        session = sessions.computeIfAbsent(
+                                trimmed.substring(SESSION_DIRECTIVE.length()).strip(), name -> opened.connect());
                     } else {
                         runBlock(session, trimmed, where);
                     }

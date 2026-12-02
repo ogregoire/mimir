@@ -150,6 +150,9 @@ id, and the value is the tuple id, so equal keys can coexist; uniqueness is chec
   progress holds it, the writer waits for that transaction to end (`TxManager.awaitEnd`, which
   refuses to close a cycle: `40P01`). If the other transaction committed, a READ COMMITTED
   statement is undone and run again with a new snapshot (`tx.WriteConflict`, at most 1000 times).
+- A transaction block (`EngineSession`) runs each statement inside an undo mark, so a failing or
+  restarted statement is undone alone. From its first write to its end the block keeps the schema
+  lock shared. Closing a session or the database rolls open blocks back.
 - Checking the unique keys of a new row and storing it happen under the table's key lock
   (`Table.keyLock`), released before waiting for a transaction whose end decides a key.
 

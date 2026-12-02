@@ -57,7 +57,8 @@ class MimirTest {
             assertSqlState(() -> session.execute("SELECT $2", 1), "42P02");
             assertSqlState(() -> session.execute("SELECT ?", new Object()), "42804");
             assertSqlState(() -> session.execute("SELECT $1, ?", 1, 2), "42601");
-            assertSqlState(() -> session.execute("BEGIN"), "0A000");
+            assertSqlState(() -> session.execute("SAVEPOINT s"), "25P01");
+            assertSqlState(() -> session.execute("BEGIN ISOLATION LEVEL SERIALIZABLE"), "0A000");
         }
     }
 
@@ -151,6 +152,26 @@ class MimirTest {
             Object value = result.get(0);
             assertThat(result.next()).isFalse();
             return value;
+        }
+    }
+
+    @Test
+    void definitionsGiveUpWhileAWritingTransactionIsOpen() {
+        System.setProperty("mimir.schemaLockTimeoutMillis", "50");
+        try (Database database = Mimir.open(dir);
+                Session writer = database.connect();
+                Session other = database.connect()) {
+            writer.execute("CREATE TABLE t (id INT)").close();
+            writer.execute("BEGIN").close();
+            assertThat(text(writer.execute("SELECT id FROM t"))).isEmpty();
+            other.execute("CREATE INDEX t_id ON t (id)").close();
+            writer.execute("INSERT INTO t VALUES (1)").close();
+            assertSqlState(() -> other.execute("DROP INDEX t_id"), "55P03");
+            assertThat(count(other.execute("INSERT INTO t VALUES (2)"))).isEqualTo(1);
+            writer.execute("COMMIT").close();
+            other.execute("DROP INDEX t_id").close();
+        } finally {
+            System.clearProperty("mimir.schemaLockTimeoutMillis");
         }
     }
 

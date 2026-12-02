@@ -13,7 +13,13 @@ import java.util.List;
  */
 public record Outcome(List<String> names, List<DataType> types, List<Object[]> rows, long updateCount) {
 
-    static Outcome count(long updateCount) {
+    /**
+     * Returns the outcome of a statement that produces no rows.
+     *
+     * @param updateCount the number of rows the statement changed
+     * @return the outcome
+     */
+    public static Outcome count(long updateCount) {
         return new Outcome(List.of(), List.of(), List.of(), updateCount);
     }
 }

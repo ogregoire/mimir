@@ -5,14 +5,28 @@ import be.imgn.mimir.PreparedQuery;
 import be.imgn.mimir.Result;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
+import be.imgn.mimir.exec.ExecContext;
+import be.imgn.mimir.exec.Outcome;
 import be.imgn.mimir.exec.Prepared;
+import be.imgn.mimir.sql.ast.Statement;
+import be.imgn.mimir.tx.Isolation;
+import be.imgn.mimir.tx.Snapshot;
+import be.imgn.mimir.tx.Transaction;
+import be.imgn.mimir.tx.TupleHeader;
+import be.imgn.mimir.tx.WriteConflict;
+import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import org.jspecify.annotations.Nullable;
 
 /**
  * A session of an embedded database.
+ *
+ * <p>Outside a transaction block every statement commits on its own. {@code BEGIN} opens a block: its statements share
+ * one transaction, each inside a savepoint of its own so that a failing statement leaves nothing behind. As in
+ * PostgreSQL, an error makes the block fail: until it is rolled back, wholly or to a savepoint, statements are refused.
  *
  * <p>The session keeps the statements it executed most recently, by SQL text, so a repeated text is neither parsed nor,
  * for a query, planned again. The cache is the session's own because a plan serves one execution at a time.
@@ -21,36 +35,86 @@ final class EngineSession implements Session {
 
     private static final int CACHED_STATEMENTS = 256;
     private static final float LOAD_FACTOR = 0.75f;
+    private static final Map<Class<? extends Statement>, BiConsumer<EngineSession, Statement>> CONTROL = Map.of(
+            Statement.Begin.class, (s, t) -> s.begin(((Statement.Begin) t).isolation()),
+            Statement.Commit.class, (s, t) -> s.end(true),
+            Statement.Rollback.class, (s, t) -> s.rollback(((Statement.Rollback) t).savepoint()),
+            Statement.Savepoint.class, (s, t) -> s.working().savepoint(((Statement.Savepoint) t).name()),
+            Statement.Release.class, (s, t) -> s.working().releaseSavepoint(((Statement.Release) t).name()),
+            Statement.SetTransaction.class, (s, t) -> s.isolate(((Statement.SetTransaction) t).isolation()));
+    private static final Map<Statement.Isolation, Isolation> LEVELS = new EnumMap<>(Statement.Isolation.class);
 
     private final Engine engine;
     private final Map<String, Prepared> cache = new LinkedHashMap<>(CACHED_STATEMENTS, LOAD_FACTOR, true);
     private boolean closed;
+    private @Nullable Transaction block;
+    private boolean failed;
+    private long stamp;
+
+    static {
+        LEVELS.put(Statement.Isolation.READ_COMMITTED, Isolation.READ_COMMITTED);
+        LEVELS.put(Statement.Isolation.REPEATABLE_READ, Isolation.REPEATABLE_READ);
+    }
 
     EngineSession(Engine engine) {
         this.engine = engine;
     }
 
     @Override
-    public Result execute(String sql, @Nullable Object... parameters) {
-        return engine.execute(prepared(sql), parameters);
+    public synchronized Result execute(String sql, @Nullable Object... parameters) {
+        return run(prepared(sql), parameters);
     }
 
     @Override
-    public PreparedQuery prepare(String sql) {
+    public synchronized PreparedQuery prepare(String sql) {
         return new Handle(prepared(sql));
     }
 
     @Override
-    public void close() {
-        closed = true;
-        cache.clear();
+    public synchronized void close() {
+        if (!closed) {
+            closed = true;
+            cache.clear();
+            end(false);
+            engine.forget(this);
+        }
+    }
+
+    private synchronized Result run(Prepared prepared, @Nullable Object[] parameters) {
+        requireOpen();
+        boolean done = false;
+        try {
+            Object[] values = Engine.normalize(parameters);
+            Statement statement = prepared.statement();
+            BiConsumer<EngineSession, Statement> control = CONTROL.get(statement.getClass());
+            Transaction transaction = block;
+            Outcome outcome;
+            if (control != null) {
+                control.accept(this, statement);
+                outcome = Outcome.count(0);
+            } else if (transaction == null) {
+                outcome = engine.autocommit(prepared, values);
+            } else {
+                outcome = inBlock(transaction, prepared, values);
+            }
+            done = true;
+            return new MaterializedResult(outcome);
+        } finally {
+            failed |= !done && block != null;
+        }
     }
 
     private Prepared prepared(String sql) {
         requireOpen();
         Prepared prepared = cache.get(sql);
         if (prepared == null) {
-            prepared = engine.prepare(sql);
+            boolean parsed = false;
+            try {
+                prepared = engine.prepare(sql);
+                parsed = true;
+            } finally {
+                failed |= !parsed && block != null;
+            }
             cache.put(sql, prepared);
             if (cache.size() > CACHED_STATEMENTS) {
                 Iterator<String> eldest = cache.keySet().iterator();
@@ -65,6 +129,137 @@ final class EngineSession implements Session {
         if (closed) {
             throw new MimirException(SqlState.CONNECTION_DOES_NOT_EXIST, "the session is closed");
         }
+    }
+
+    // ---------------------------------------------------------------- transaction blocks
+
+    private void begin(Statement.@Nullable Isolation isolation) {
+        if (block == null) {
+            engine.requireOpen();
+            block = engine.transactions().begin(level(isolation));
+        }
+    }
+
+    private static Isolation level(Statement.@Nullable Isolation isolation) {
+        Isolation level = isolation == null ? Isolation.READ_COMMITTED : LEVELS.get(isolation);
+        if (level == null) {
+            throw new MimirException(
+                    SqlState.FEATURE_NOT_SUPPORTED, "isolation level " + isolation + " is not supported");
+        }
+        return level;
+    }
+
+    /** {@code SET TRANSACTION}: only the first statement of a block may choose its isolation level. */
+    private void isolate(Statement.Isolation isolation) {
+        Transaction transaction = working();
+        if (transaction.command() > 0) {
+            throw new MimirException(
+                    SqlState.ACTIVE_SQL_TRANSACTION, "SET TRANSACTION ISOLATION LEVEL must be called before any query");
+        }
+        Isolation level = level(isolation);
+        transaction.rollback();
+        block = engine.transactions().begin(level);
+    }
+
+    /** The transaction of the block, which must exist and not have failed. */
+    private Transaction working() {
+        Transaction transaction = block;
+        if (transaction == null) {
+            throw new MimirException(
+                    SqlState.NO_ACTIVE_SQL_TRANSACTION, "this statement can only be used in a transaction block");
+        }
+        requireNotFailed();
+        return transaction;
+    }
+
+    private void requireNotFailed() {
+        if (failed) {
+            throw new MimirException(
+                    SqlState.IN_FAILED_SQL_TRANSACTION,
+                    "current transaction is aborted, commands ignored until end of transaction block");
+        }
+    }
+
+    private void rollback(@Nullable String savepoint) {
+        Transaction transaction = block;
+        if (savepoint == null) {
+            end(false);
+        } else if (transaction == null) {
+            throw new MimirException(
+                    SqlState.NO_ACTIVE_SQL_TRANSACTION, "ROLLBACK TO SAVEPOINT can only be used in transaction blocks");
+        } else {
+            transaction.rollbackTo(savepoint);
+            failed = false;
+        }
+    }
+
+    /** Ends the block, if there is one: commits it if asked to and it has not failed, else rolls it back. */
+    private void end(boolean commit) {
+        Transaction transaction = block;
+        if (transaction == null) {
+            return;
+        }
+        try {
+            if (commit && !failed) {
+                transaction.commit();
+            } else {
+                transaction.rollback();
+            }
+        } finally {
+            block = null;
+            failed = false;
+            unlock();
+        }
+    }
+
+    private void unlock() {
+        if (stamp != 0) {
+            engine.unlock(stamp);
+            stamp = 0;
+        }
+    }
+
+    /** Runs a statement of a block. The schema lock is kept from the block's first write to its end. */
+    private Outcome inBlock(Transaction transaction, Prepared prepared, Object[] values) {
+        requireNotFailed();
+        if (prepared.definesSchema()) {
+            throw new MimirException(
+                    SqlState.FEATURE_NOT_SUPPORTED,
+                    "tables and indexes cannot be created or dropped inside a transaction block");
+        }
+        if (stamp == 0) {
+            stamp = engine.lockShared();
+        }
+        try {
+            engine.requireOpen();
+            return statement(transaction, prepared, values);
+        } finally {
+            if (transaction.xid() == TupleHeader.NONE) {
+                unlock();
+            }
+        }
+    }
+
+    /** Runs a statement inside a savepoint, again whenever a concurrent update gets in its way. */
+    private static Outcome statement(Transaction transaction, Prepared prepared, Object[] values) {
+        for (int attempt = 0; attempt < Engine.MAX_RESTARTS; attempt++) {
+            int mark = transaction.mark();
+            Snapshot snapshot = transaction.nextCommand();
+            boolean done = false;
+            try {
+                Outcome outcome = prepared.execute(new ExecContext(values, snapshot));
+                done = true;
+                return outcome;
+            } catch (WriteConflict e) {
+                done = false;
+            } finally {
+                if (!done) {
+                    transaction.undoTo(mark);
+                }
+                transaction.release(snapshot);
+            }
+        }
+        throw new MimirException(SqlState.SERIALIZATION_FAILURE, "could not serialize access due to concurrent update");
     }
 
     /** A prepared statement handed to the client. */
@@ -83,11 +278,11 @@ final class EngineSession implements Session {
 
         @Override
         public Result execute(@Nullable Object... parameters) {
-            requireOpen();
             if (released) {
+                requireOpen();
                 throw new MimirException(SqlState.INVALID_SQL_STATEMENT_NAME, "the prepared statement is closed");
             }
-            return engine.execute(prepared, parameters);
+            return run(prepared, parameters);
         }
 
         @Override

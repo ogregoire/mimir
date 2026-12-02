@@ -182,6 +182,111 @@ class ConcurrencyTest {
         }
     }
 
+    @Test
+    void repeatableReadTransfersKeepTheTotalWhenRetried() throws Exception {
+        int accounts = 6;
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            session.execute("CREATE TABLE acct (id INT PRIMARY KEY, balance INT NOT NULL)")
+                    .close();
+            for (int i = 0; i < accounts; i++) {
+                session.execute("INSERT INTO acct VALUES (?, 100)", i).close();
+            }
+            List<Integer> retries = onAllThreads(database, (own, thread) -> {
+                int failures = 0;
+                for (int i = 0; i < 60; i++) {
+                    int from = ThreadLocalRandom.current().nextInt(accounts);
+                    int to = (from + 1 + ThreadLocalRandom.current().nextInt(accounts - 1)) % accounts;
+                    while (!transfer(own, from, to)) {
+                        failures++;
+                    }
+                }
+                return failures;
+            });
+            assertThat(retries).allMatch(count -> count >= 0);
+            assertThat(scalar(session, "SELECT sum(balance) FROM acct")).isEqualTo(accounts * 100L);
+            assertThat(scalar(session, "SELECT count(*) FROM acct")).isEqualTo(accounts);
+        }
+    }
+
+    /** Moves one unit between two accounts in a REPEATABLE READ transaction; false if it had to be rolled back. */
+    private static boolean transfer(Session session, int from, int to) {
+        session.execute("BEGIN ISOLATION LEVEL REPEATABLE READ").close();
+        try {
+            long balance = scalar(session, "SELECT balance FROM acct WHERE id = ?", from);
+            count(session, "UPDATE acct SET balance = ? WHERE id = ?", balance - 1, from);
+            long other = scalar(session, "SELECT balance FROM acct WHERE id = ?", to);
+            count(session, "UPDATE acct SET balance = ? WHERE id = ?", other + 1, to);
+            session.execute("COMMIT").close();
+            return true;
+        } catch (MimirException e) {
+            assertThat(e.sqlState()).isIn("40001", "40P01");
+            session.execute("ROLLBACK").close();
+            return false;
+        }
+    }
+
+    @Test
+    void aDeadlockIsBrokenByFailingOneTransaction() throws Exception {
+        try (Database database = Mimir.open(dir);
+                Session first = database.connect();
+                Session second = database.connect();
+                ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            first.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT)").close();
+            first.execute("INSERT INTO t VALUES (1, 0), (2, 0)").close();
+            first.execute("BEGIN").close();
+            second.execute("BEGIN").close();
+            assertThat(count(first, "UPDATE t SET v = 1 WHERE id = 1")).isEqualTo(1);
+            assertThat(count(second, "UPDATE t SET v = 2 WHERE id = 2")).isEqualTo(1);
+            Future<String> blocked = pool.submit(() -> {
+                String result = outcome(second, "UPDATE t SET v = 2 WHERE id = 1");
+                second.execute("ok".equals(result) ? "COMMIT" : "ROLLBACK").close();
+                return result;
+            });
+            String mine = outcome(first, "UPDATE t SET v = 1 WHERE id = 2");
+            first.execute("ok".equals(mine) ? "COMMIT" : "ROLLBACK").close();
+            String theirs = blocked.get(60, TimeUnit.SECONDS);
+            assertThat(List.of(mine, theirs)).containsExactlyInAnyOrder("ok", "40P01");
+            assertThat(scalar(first, "SELECT sum(v) FROM t")).isEqualTo("ok".equals(mine) ? 2 : 4);
+        }
+    }
+
+    private static String outcome(Session session, String sql) {
+        try {
+            session.execute(sql).close();
+            return "ok";
+        } catch (MimirException e) {
+            return e.sqlState();
+        }
+    }
+
+    @Test
+    void aWriterWaitsForTheTransactionHoldingItsRow() throws Exception {
+        try (Database database = Mimir.open(dir);
+                Session holder = database.connect();
+                Session waiter = database.connect();
+                Session reader = database.connect();
+                ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            holder.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT)").close();
+            holder.execute("INSERT INTO t VALUES (1, 0)").close();
+            holder.execute("BEGIN").close();
+            assertThat(count(holder, "UPDATE t SET v = v + 1 WHERE id = 1")).isEqualTo(1);
+            holder.execute("INSERT INTO t VALUES (2, 0)").close();
+            Future<Long> update = pool.submit(() -> count(waiter, "UPDATE t SET v = v + 10 WHERE id = 1"));
+            assertThat(scalar(reader, "SELECT v FROM t WHERE id = 1")).isZero();
+            holder.execute("COMMIT").close();
+            assertThat(update.get(60, TimeUnit.SECONDS)).isEqualTo(1);
+            assertThat(scalar(holder, "SELECT v FROM t WHERE id = 1")).isEqualTo(11);
+
+            holder.execute("BEGIN").close();
+            holder.execute("INSERT INTO t VALUES (3, 0)").close();
+            Future<String> insert = pool.submit(() -> outcome(waiter, "INSERT INTO t VALUES (3, 1)"));
+            holder.execute("ROLLBACK").close();
+            assertThat(insert.get(60, TimeUnit.SECONDS)).isEqualTo("ok");
+            assertThat(scalar(holder, "SELECT v FROM t WHERE id = 3")).isEqualTo(1);
+        }
+    }
+
     @FunctionalInterface
     private interface Worker<T> {
         T work(Session session, int thread);

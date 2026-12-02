@@ -53,6 +53,15 @@ public final class Prepared {
     }
 
     /**
+     * Returns the parsed statement.
+     *
+     * @return the statement
+     */
+    public Statement statement() {
+        return statement;
+    }
+
+    /**
      * Tells whether the statement creates or drops tables or indexes.
      *
      * @return whether it must run alone

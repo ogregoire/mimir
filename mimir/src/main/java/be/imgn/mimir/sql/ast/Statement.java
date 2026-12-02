@@ -20,6 +20,7 @@ public sealed interface Statement
                 Statement.Rollback,
                 Statement.Savepoint,
                 Statement.Release,
+                Statement.SetTransaction,
                 Statement.Explain {
 
     /**
@@ -265,6 +266,13 @@ public sealed interface Statement
      * @param name the name
      */
     record Release(String name) implements Statement {}
+
+    /**
+     * {@code SET TRANSACTION ISOLATION LEVEL level}.
+     *
+     * @param isolation the isolation level
+     */
+    record SetTransaction(Isolation isolation) implements Statement {}
 
     /**
      * {@code EXPLAIN statement}.

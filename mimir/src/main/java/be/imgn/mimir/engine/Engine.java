@@ -2,7 +2,6 @@ package be.imgn.mimir.engine;
 
 import be.imgn.mimir.Database;
 import be.imgn.mimir.MimirException;
-import be.imgn.mimir.Result;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.catalog.Catalog;
@@ -24,6 +23,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.StampedLock;
 import org.jspecify.annotations.Nullable;
@@ -37,17 +38,23 @@ import org.jspecify.annotations.Nullable;
  */
 public final class Engine implements Database {
 
+    /** How often a statement is run again after a concurrent update before it fails. */
+    static final int MAX_RESTARTS = 1000;
+
     private static final String DATA_FILE = "data.mimir";
     private static final int DEFAULT_FRAMES = 4096;
-    private static final int MAX_RESTARTS = 1000;
-    private static final Duration SCHEMA_LOCK_TIMEOUT = Duration.ofSeconds(10);
+    private static final String SCHEMA_LOCK_TIMEOUT = "mimir.schemaLockTimeoutMillis";
+    private static final long DEFAULT_TIMEOUT = 10_000;
 
     private final FilePageStore store;
     private final BufferPool pool;
     private final Executor executor;
     private final StampedLock schema = new StampedLock();
     private final TxManager transactions;
+    private final Set<EngineSession> sessions = ConcurrentHashMap.newKeySet();
+    private final Duration schemaLockTimeout = Duration.ofMillis(Long.getLong(SCHEMA_LOCK_TIMEOUT, DEFAULT_TIMEOUT));
     private volatile boolean closed;
+    private boolean flushed;
 
     private Engine(FilePageStore store, BufferPool pool, Catalog catalog) {
         this.store = store;
@@ -83,21 +90,48 @@ public final class Engine implements Database {
     @Override
     public Session connect() {
         requireOpen();
-        return new EngineSession(this);
+        EngineSession session = new EngineSession(this);
+        sessions.add(session);
+        return session;
     }
 
+    /**
+     * Closes the database. Work that sessions have not committed is rolled back first, since after a reopen every
+     * stored row version counts as committed.
+     */
     @Override
     public void close() {
+        closed = true;
+        for (EngineSession session : sessions) {
+            session.close();
+        }
         long stamp = schema.writeLock();
         try {
-            if (!closed) {
-                closed = true;
+            if (!flushed) {
+                flushed = true;
                 pool.close();
                 store.close();
             }
         } finally {
             schema.unlockWrite(stamp);
         }
+    }
+
+    void forget(EngineSession session) {
+        sessions.remove(session);
+    }
+
+    TxManager transactions() {
+        return transactions;
+    }
+
+    /** Takes the schema lock shared, as every statement and every writing transaction holds it. */
+    long lockShared() {
+        return schema.readLock();
+    }
+
+    void unlock(long stamp) {
+        schema.unlock(stamp);
     }
 
     /** Parses a statement and readies it for one session. */
@@ -107,7 +141,8 @@ public final class Engine implements Database {
         return executor.prepare(parsed.statement(), sql, parsed.parameterCount());
     }
 
-    Result execute(Prepared prepared, @Nullable Object[] parameters) {
+    /** Converts parameters supplied by the client to the runtime representation. */
+    static Object[] normalize(@Nullable Object[] parameters) {
         Object[] values = new Object[parameters.length];
         for (int i = 0; i < values.length; i++) {
             try {
@@ -117,10 +152,15 @@ public final class Engine implements Database {
                         SqlState.DATATYPE_MISMATCH, "parameter $" + (i + 1) + ": " + e.getMessage(), e);
             }
         }
+        return values;
+    }
+
+    /** Executes a statement outside a transaction block: it commits on its own. */
+    Outcome autocommit(Prepared prepared, Object[] values) {
         long stamp = prepared.definesSchema() ? lockSchema() : schema.readLock();
         try {
             requireOpen();
-            return new MaterializedResult(run(prepared, values));
+            return run(prepared, values);
         } finally {
             schema.unlock(stamp);
         }
@@ -158,7 +198,7 @@ public final class Engine implements Database {
      * definition that itself waits for a long-running one.
      */
     private long lockSchema() {
-        long deadline = System.nanoTime() + SCHEMA_LOCK_TIMEOUT.toNanos();
+        long deadline = System.nanoTime() + schemaLockTimeout.toNanos();
         try {
             while (System.nanoTime() < deadline) {
                 long stamp = schema.tryWriteLock(1, TimeUnit.MILLISECONDS);
@@ -174,7 +214,7 @@ public final class Engine implements Database {
                 SqlState.LOCK_NOT_AVAILABLE, "could not lock the schema: other statements or transactions are busy");
     }
 
-    private void requireOpen() {
+    void requireOpen() {
         if (closed) {
             throw new MimirException(SqlState.CONNECTION_DOES_NOT_EXIST, "the database is closed");
         }

@@ -42,6 +42,7 @@ final class StatementParser {
         STATEMENTS.put(Keyword.ROLLBACK, StatementParser::rollback);
         STATEMENTS.put(Keyword.SAVEPOINT, p -> new Statement.Savepoint(p.skipThenIdentifier()));
         STATEMENTS.put(Keyword.RELEASE, StatementParser::release);
+        STATEMENTS.put(Keyword.SET, StatementParser::setTransaction);
         STATEMENTS.put(Keyword.EXPLAIN, p -> new Statement.Explain(p.skipThenStatement()));
 
         COLUMN_CONSTRAINTS.put(Keyword.NOT, (p, c) -> {
@@ -360,6 +361,14 @@ final class StatementParser {
         }
         tokens.expect(Keyword.LEVEL);
         return new Statement.Begin(isolation());
+    }
+
+    private Statement setTransaction() {
+        tokens.advance();
+        tokens.expect(Keyword.TRANSACTION);
+        tokens.expect(Keyword.ISOLATION);
+        tokens.expect(Keyword.LEVEL);
+        return new Statement.SetTransaction(isolation());
     }
 
     private Statement.Isolation isolation() {

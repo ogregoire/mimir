@@ -18,6 +18,15 @@ public final class SqlState {
     /** Transactions wait for each other in a cycle; this one was chosen to fail. */
     public static final String DEADLOCK_DETECTED = "40P01";
 
+    /** The statement cannot run while a transaction is in progress, or after it has begun to work. */
+    public static final String ACTIVE_SQL_TRANSACTION = "25001";
+
+    /** The statement needs a transaction block and there is none. */
+    public static final String NO_ACTIVE_SQL_TRANSACTION = "25P01";
+
+    /** The transaction has failed; only a rollback is accepted. */
+    public static final String IN_FAILED_SQL_TRANSACTION = "25P02";
+
     /** A lock could not be obtained in time. */
     public static final String LOCK_NOT_AVAILABLE = "55P03";
 

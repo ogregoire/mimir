@@ -32,7 +32,7 @@ commit each:
    statement atomicity by undo, format version 2 (`nextXid` in the meta page).
 4. [x] Concurrency: schema lock instead of the database lock, row-conflict waits, deadlock
    detection, statement restart under READ COMMITTED, per-table key lock for unique checks.
-5. [ ] Explicit transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`/`RELEASE`,
+5. [x] Explicit transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`/`RELEASE`,
    `SET TRANSACTION`, isolation levels, failed state, rollback of open work on close; two-session
    SQL scripts.
 6. [ ] Streaming results (supersedes ADR 0008).
@@ -67,10 +67,9 @@ plan cache (ADR 0007); SQL script runner (`mimir/src/test/resources/sql/*.test`,
 - Subqueries: a correlated subquery is re-run for every outer row and never uses an index on the
   correlation (`IndexChooser` only takes constants); no decorrelation into joins. Subplans are not
   shown by `EXPLAIN`. No `ANY`/`ALL`/`SOME`, no row-valued `IN`.
-- Transactions: `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` parse but raise `0A000` until step 5 of
-  milestone 5. Old row versions and their index entries are never removed until vacuum exists.
+- Transactions: old row versions and their index entries are never removed until vacuum exists.
 - Foreign keys are rejected (`0A000`). Identity counters are recomputed as `max(column)` after a
-  reopen. DDL is not transactional; dropped tables and indexes do not free their pages.
+  reopen. DDL is not transactional and cannot run inside a transaction block; dropped tables and indexes do not free their pages.
 - Text ordering is by code point (PostgreSQL `C` collation); no other collations.
 
 - Parser: no `CREATE/DROP SCHEMA`, `CREATE/DROP SEQUENCE`, `ALTER TABLE`, `JOIN ... USING`,

@@ -28,10 +28,29 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
   `sqrt`, `now`.
 - **Aggregates**: `count(*)`, `count`, `sum`, `avg`, `min`, `max`, each with `DISTINCT`.
 - `EXPLAIN query`.
+- **Transactions**: `BEGIN`/`START TRANSACTION [ISOLATION LEVEL ...]`, `COMMIT`/`END`, `ROLLBACK`,
+  `SAVEPOINT`, `ROLLBACK TO [SAVEPOINT]`, `RELEASE [SAVEPOINT]`, `SET TRANSACTION ISOLATION LEVEL`.
+  `READ COMMITTED` (default; `READ UNCOMMITTED` is the same) and `REPEATABLE READ` (snapshot
+  isolation, first updater wins with `40001`). An error makes a block fail (`25P02`) until it is
+  rolled back, wholly or to a savepoint. Deadlocks are detected (`40P01`).
+
+## Deviations from PostgreSQL
+
+- Tables and indexes cannot be created or dropped inside a transaction block (`0A000`). Such a
+  statement waits for writing transactions to end and gives up after 10 seconds (`55P03`; system
+  property `mimir.schemaLockTimeoutMillis`).
+- Under `READ COMMITTED`, a statement that meets a row changed by a transaction that committed
+  after the statement began is undone and run again as a whole, where PostgreSQL re-checks that
+  one row. Its result is that of a statement started after the other commit. After 1000 such
+  restarts it fails with `40001`.
+- `SERIALIZABLE` is not supported (`0A000`).
+- `BEGIN` inside a block and `COMMIT`/`ROLLBACK` outside one do nothing, without a warning.
+- Identity values handed out are not given back when a transaction rolls back (as PostgreSQL
+  sequences).
 
 ## Parsed only (raise `0A000` when executed)
 
-Foreign keys, transaction control. The full grammar the parser accepts:
+Foreign keys. The full grammar the parser accepts:
 
 - Queries: `[WITH ...] SELECT [DISTINCT] ... FROM ... [WHERE] [GROUP BY] [HAVING]`, `VALUES`,
   `UNION/INTERSECT/EXCEPT [ALL]` (`INTERSECT` binds tighter), `ORDER BY ... [ASC|DESC] [NULLS FIRST|LAST]`,
@@ -48,7 +67,8 @@ Foreign keys, transaction control. The full grammar the parser accepts:
   table constraints (`PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY`); `DROP TABLE [IF EXISTS]`;
   `CREATE [UNIQUE] INDEX [IF NOT EXISTS] [name] ON t (cols [ASC|DESC])`; `DROP INDEX [IF EXISTS]`.
 - Transactions: `BEGIN`/`START TRANSACTION [ISOLATION LEVEL ...]`, `COMMIT`/`END`, `ROLLBACK [TO [SAVEPOINT] s]`,
-  `SAVEPOINT s`, `RELEASE [SAVEPOINT] s`.
+  `SAVEPOINT s`, `RELEASE [SAVEPOINT] s`,
+  `SET TRANSACTION ISOLATION LEVEL ...`.
 - `EXPLAIN statement`.
 - Lexical rules as PostgreSQL: unquoted identifiers fold to lower case, `"quoted"` identifiers keep
   case, `''` escapes a quote in strings, `--` and nested `/* */` comments.
