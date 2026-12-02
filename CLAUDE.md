@@ -59,7 +59,9 @@ Maven multi-module: `mimir-parent` (root), `mimir` (engine), `mimir-jdbc` (drive
 
 ## Conventions
 
-- Conventional Commits 1.0.0. Each commit builds green. Commit and push per coherent unit.
+- Conventional Commits 1.0.0. Each commit builds green. Commit per coherent unit.
+- **Push after every commit** (`git push`), never batch several commits before pushing: the owner
+  follows progress on GitHub.
 - Update `docs/ROADMAP.md` in the same commit as the work it describes.
 - Record a design choice that could be re-litigated as `docs/decisions/NNNN-title.md`.
 - SQL behaviour follows PostgreSQL unless `docs/SQL.md` says otherwise; SQLSTATE codes follow PostgreSQL's table.
