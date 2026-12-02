@@ -38,6 +38,7 @@ public final class Page {
 
     private static final long LSN = 0;
     private static final long TYPE = 12;
+    private static final long LEVEL = 13;
     private static final long SLOT_COUNT = 14;
     private static final long UPPER = 16;
     private static final long GARBAGE = 18;
@@ -90,6 +91,26 @@ public final class Page {
      */
     public static byte type(MemorySegment page) {
         return page.get(Mem.BYTE, TYPE);
+    }
+
+    /**
+     * Returns the height of a B+tree node above the leaves.
+     *
+     * @param page the page
+     * @return zero for a leaf, one for the parent of leaves, and so on
+     */
+    public static int level(MemorySegment page) {
+        return page.get(Mem.BYTE, LEVEL);
+    }
+
+    /**
+     * Sets the height of a B+tree node above the leaves.
+     *
+     * @param page the page
+     * @param level zero for a leaf
+     */
+    public static void level(MemorySegment page, int level) {
+        page.set(Mem.BYTE, LEVEL, (byte) level);
     }
 
     /**

@@ -89,11 +89,11 @@ public final class BufferPool implements AutoCloseable {
                 continue;
             }
             try {
-                long stamp = frame.lockShared();
+                frame.lockShared();
                 try {
                     writeIfDirty(frame);
                 } finally {
-                    frame.unlockShared(stamp);
+                    frame.unlockShared();
                 }
             } finally {
                 frame.unpin();

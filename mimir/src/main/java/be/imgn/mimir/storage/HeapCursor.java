@@ -82,11 +82,11 @@ public final class HeapCursor {
 
     private void load() {
         Frame frame = pool.pin(nextPage);
-        long stamp = frame.lockShared();
+        frame.lockShared();
         try {
             page.copyFrom(frame.data());
         } finally {
-            frame.unlockShared(stamp);
+            frame.unlockShared();
             frame.unpin();
         }
         pageId = nextPage;

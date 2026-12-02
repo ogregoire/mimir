@@ -49,40 +49,24 @@ public final class Frame {
         return pageId;
     }
 
-    /**
-     * Acquires the latch in shared mode.
-     *
-     * @return the stamp to release it with
-     */
-    public long lockShared() {
-        return latch.readLock();
+    /** Acquires the latch in shared mode. */
+    public void lockShared() {
+        latch.asReadLock().lock();
     }
 
-    /**
-     * Releases a shared latch.
-     *
-     * @param stamp the stamp returned by {@link #lockShared()}
-     */
-    public void unlockShared(long stamp) {
-        latch.unlockRead(stamp);
+    /** Releases a shared latch held by the caller. */
+    public void unlockShared() {
+        latch.tryUnlockRead();
     }
 
-    /**
-     * Acquires the latch in exclusive mode.
-     *
-     * @return the stamp to release it with
-     */
-    public long lockExclusive() {
-        return latch.writeLock();
+    /** Acquires the latch in exclusive mode. */
+    public void lockExclusive() {
+        latch.asWriteLock().lock();
     }
 
-    /**
-     * Releases an exclusive latch.
-     *
-     * @param stamp the stamp returned by {@link #lockExclusive()}
-     */
-    public void unlockExclusive(long stamp) {
-        latch.unlockWrite(stamp);
+    /** Releases the exclusive latch held by the caller. */
+    public void unlockExclusive() {
+        latch.tryUnlockWrite();
     }
 
     /**

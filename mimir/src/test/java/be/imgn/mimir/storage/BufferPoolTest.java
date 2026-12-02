@@ -119,12 +119,12 @@ class BufferPoolTest {
     private static void increment(BufferPool pool, Random random, int pages, int rounds) {
         for (int i = 0; i < rounds; i++) {
             Frame frame = pool.pin(random.nextInt(pages));
-            long stamp = frame.lockExclusive();
+            frame.lockExclusive();
             try {
                 frame.data().set(ValueLayout.JAVA_LONG, 0, frame.data().get(ValueLayout.JAVA_LONG, 0) + 1);
                 frame.markDirty();
             } finally {
-                frame.unlockExclusive(stamp);
+                frame.unlockExclusive();
                 frame.unpin();
             }
         }

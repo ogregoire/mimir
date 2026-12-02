@@ -32,9 +32,9 @@ public final class HeapFile {
     public static HeapFile create(BufferPool pool) {
         Frame frame = pool.allocate();
         try {
-            long stamp = frame.lockExclusive();
+            frame.lockExclusive();
             Page.init(frame.data(), Page.TYPE_HEAP);
-            frame.unlockExclusive(stamp);
+            frame.unlockExclusive();
             return new HeapFile(pool, frame.pageId(), frame.pageId());
         } finally {
             frame.unpin();
@@ -52,10 +52,10 @@ public final class HeapFile {
     public static HeapFile open(BufferPool pool, long head) {
         Frame frame = pool.pin(head);
         try {
-            long stamp = frame.lockShared();
+            frame.lockShared();
             byte type = Page.type(frame.data());
             long tail = Page.aux(frame.data());
-            frame.unlockShared(stamp);
+            frame.unlockShared();
             if (type != Page.TYPE_HEAP) {
                 throw new MimirException(SqlState.DATA_CORRUPTED, "page " + head + " is not a heap page");
             }
@@ -107,11 +107,11 @@ public final class HeapFile {
      */
     public boolean read(long tid, TupleVisitor visitor) {
         Frame frame = pool.pin(Tid.page(tid));
-        long stamp = frame.lockShared();
+        frame.lockShared();
         try {
             return visit(frame.data(), Tid.slot(tid), visitor);
         } finally {
-            frame.unlockShared(stamp);
+            frame.unlockShared();
             frame.unpin();
         }
     }
@@ -125,7 +125,7 @@ public final class HeapFile {
      */
     public boolean modify(long tid, TupleVisitor visitor) {
         Frame frame = pool.pin(Tid.page(tid));
-        long stamp = frame.lockExclusive();
+        frame.lockExclusive();
         try {
             boolean found = visit(frame.data(), Tid.slot(tid), visitor);
             if (found) {
@@ -133,7 +133,7 @@ public final class HeapFile {
             }
             return found;
         } finally {
-            frame.unlockExclusive(stamp);
+            frame.unlockExclusive();
             frame.unpin();
         }
     }
@@ -145,7 +145,7 @@ public final class HeapFile {
      */
     public void delete(long tid) {
         Frame frame = pool.pin(Tid.page(tid));
-        long stamp = frame.lockExclusive();
+        frame.lockExclusive();
         try {
             int slot = Tid.slot(tid);
             if (slot < Page.slotCount(frame.data())) {
@@ -153,7 +153,7 @@ public final class HeapFile {
                 frame.markDirty();
             }
         } finally {
-            frame.unlockExclusive(stamp);
+            frame.unlockExclusive();
             frame.unpin();
         }
     }
@@ -181,7 +181,7 @@ public final class HeapFile {
 
     private long tryInsert(long pageId, MemorySegment tuple, int size) {
         Frame frame = pool.pin(pageId);
-        long stamp = frame.lockExclusive();
+        frame.lockExclusive();
         try {
             MemorySegment page = frame.data();
             int slot = Page.allocate(page, size);
@@ -192,7 +192,7 @@ public final class HeapFile {
             frame.markDirty();
             return Tid.of(pageId, slot);
         } finally {
-            frame.unlockExclusive(stamp);
+            frame.unlockExclusive();
             frame.unpin();
         }
     }
@@ -212,19 +212,19 @@ public final class HeapFile {
 
     private long newPage() {
         Frame frame = pool.allocate();
-        long stamp = frame.lockExclusive();
+        frame.lockExclusive();
         try {
             Page.init(frame.data(), Page.TYPE_HEAP);
             return frame.pageId();
         } finally {
-            frame.unlockExclusive(stamp);
+            frame.unlockExclusive();
             frame.unpin();
         }
     }
 
     private void setPointer(long pageId, long target, boolean aux) {
         Frame frame = pool.pin(pageId);
-        long stamp = frame.lockExclusive();
+        frame.lockExclusive();
         try {
             if (aux) {
                 Page.aux(frame.data(), target);
@@ -233,7 +233,7 @@ public final class HeapFile {
             }
             frame.markDirty();
         } finally {
-            frame.unlockExclusive(stamp);
+            frame.unlockExclusive();
             frame.unpin();
         }
     }
