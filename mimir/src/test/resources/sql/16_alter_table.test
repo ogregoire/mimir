@@ -394,3 +394,431 @@ query
 SELECT code FROM store WHERE city = 'here' AND title = 'three'
 ----
 3
+
+# ---------------------------------------------------------------- adding columns
+
+statement ok
+CREATE TABLE item (id INT PRIMARY KEY, name TEXT NOT NULL, price NUMERIC(8, 2), CHECK (price >= 0))
+
+statement ok
+CREATE INDEX item_name ON item (name)
+
+statement ok
+INSERT INTO item VALUES (1, 'nut', 0.10), (2, 'bolt', 0.25), (3, 'gear', 12.00)
+
+statement ok
+CREATE TABLE part (id INT PRIMARY KEY, item INT REFERENCES item ON DELETE CASCADE)
+
+statement ok
+INSERT INTO part VALUES (1, 1), (2, 3)
+
+statement ok
+ALTER TABLE item ADD COLUMN note TEXT
+
+statement error 42701
+ALTER TABLE item ADD COLUMN note INT
+
+statement ok
+ALTER TABLE item ADD COLUMN IF NOT EXISTS note INT
+
+# Every row would get the same value in a column that must be unique.
+statement error 23505
+ALTER TABLE item ADD COLUMN tag VARCHAR(4) DEFAULT 'new' UNIQUE
+
+statement ok
+ALTER TABLE item ADD stock INT NOT NULL DEFAULT 5 CHECK (stock >= 0), ADD COLUMN tag VARCHAR(4) UNIQUE
+
+query
+SELECT id, name, price, note, stock, tag FROM item ORDER BY id
+----
+1|nut|0.10|NULL|5|NULL
+2|bolt|0.25|NULL|5|NULL
+3|gear|12.00|NULL|5|NULL
+
+statement count 1
+UPDATE item SET tag = 'new' WHERE id = 1
+
+# The new column's rules hold from now on, and the old ones still do.
+statement error 23514
+UPDATE item SET stock = -1 WHERE id = 1
+
+statement error 23505
+INSERT INTO item (id, name, tag) VALUES (4, 'cog', 'new')
+
+statement error 22001
+UPDATE item SET tag = 'far too long' WHERE id = 1
+
+statement error 23514
+UPDATE item SET price = -1 WHERE id = 1
+
+statement error 23505
+INSERT INTO item (id, name) VALUES (1, 'again')
+
+query
+SELECT id FROM item WHERE name = 'bolt'
+----
+2
+
+# Without a default, a column that takes no nulls cannot be added to rows that exist.
+statement error 23502
+ALTER TABLE item ADD COLUMN must INT NOT NULL
+
+statement error 23514
+ALTER TABLE item ADD COLUMN never INT DEFAULT 0 CHECK (never > 0)
+
+statement error 42703
+SELECT must FROM item
+
+# An identity column numbers the rows that exist.
+statement ok
+ALTER TABLE item ADD COLUMN seq BIGINT GENERATED ALWAYS AS IDENTITY
+
+query
+SELECT count(DISTINCT seq), min(seq), max(seq) FROM item
+----
+3|1|3
+
+statement count 1
+INSERT INTO item (id, name) VALUES (4, 'cog')
+
+query
+SELECT seq, stock, tag FROM item WHERE id = 4
+----
+4|5|NULL
+
+# A foreign key on the new column is checked against the rows that exist.
+statement error 23503
+ALTER TABLE part ADD COLUMN spare INT DEFAULT 99 REFERENCES item
+
+statement ok
+ALTER TABLE part ADD COLUMN spare INT DEFAULT 2 REFERENCES item ON DELETE SET NULL
+
+statement error 23503
+UPDATE part SET spare = 99 WHERE id = 1
+
+# Foreign keys to the copied table still hold and still act.
+statement error 23503
+INSERT INTO part (id, item) VALUES (3, 99)
+
+statement count 1
+DELETE FROM item WHERE id = 3
+
+query
+SELECT id, item, spare FROM part ORDER BY id
+----
+1|1|2
+
+statement count 1
+DELETE FROM item WHERE id = 2
+
+query
+SELECT id, item, spare FROM part ORDER BY id
+----
+1|1|NULL
+
+# ---------------------------------------------------------------- dropping columns
+
+statement error 42703
+ALTER TABLE item DROP COLUMN nothing
+
+statement ok
+ALTER TABLE item DROP COLUMN IF EXISTS nothing
+
+statement ok
+ALTER TABLE item DROP COLUMN note
+
+statement error 42703
+SELECT note FROM item
+
+query
+SELECT id, name, price, stock, tag, seq <= 4 FROM item ORDER BY id
+----
+1|nut|0.10|5|new|true
+4|cog|NULL|5|NULL|true
+
+# A check that mentions the column needs CASCADE; keys and indexes on it go with it.
+statement error 2BP01
+ALTER TABLE item DROP COLUMN stock
+
+statement ok
+ALTER TABLE item DROP COLUMN stock CASCADE
+
+statement ok
+ALTER TABLE item DROP COLUMN tag, DROP name
+
+query
+SELECT DISTINCT index_name FROM mimir_catalog.index_columns WHERE table_name = 'item'
+----
+item_pkey
+
+statement count 1
+INSERT INTO item (id, price) VALUES (5, 3.50)
+
+query
+SELECT id, price FROM item ORDER BY id
+----
+1|0.10
+4|NULL
+5|3.50
+
+query
+SELECT count(DISTINCT seq), max(seq) FROM item
+----
+3|5
+
+# A key that foreign keys reference needs CASCADE, which drops them.
+statement error 2BP01
+ALTER TABLE item DROP COLUMN id
+
+statement ok
+ALTER TABLE part DROP COLUMN spare
+
+statement ok
+ALTER TABLE item DROP COLUMN id CASCADE
+
+query
+SELECT count(*) FROM mimir_catalog.foreign_keys WHERE referenced_table_name = 'item'
+----
+0
+
+statement count 1
+INSERT INTO part VALUES (9, 12345)
+
+statement ok
+ALTER TABLE item DROP COLUMN seq
+
+statement error 0A000
+ALTER TABLE item DROP COLUMN price
+
+query
+SELECT price FROM item ORDER BY price NULLS FIRST
+----
+NULL
+0.10
+3.50
+
+# ---------------------------------------------------------------- changing types
+
+statement ok
+CREATE TABLE reading (id SMALLINT PRIMARY KEY, raw TEXT, level INT DEFAULT 1, at TEXT)
+
+statement ok
+CREATE INDEX reading_level ON reading (level)
+
+statement ok
+INSERT INTO reading VALUES (1, '10', 1, '2026-01-02'), (2, '25', 2, '2026-03-04'), (3, NULL, 3, NULL)
+
+statement ok
+ALTER TABLE reading ALTER COLUMN raw TYPE INT
+
+statement ok
+ALTER TABLE reading ALTER COLUMN at SET DATA TYPE DATE, ALTER id TYPE BIGINT
+
+query
+SELECT id, raw + 1, level, at FROM reading ORDER BY id
+----
+1|11|1|2026-01-02
+2|26|2|2026-03-04
+3|NULL|3|NULL
+
+statement ok
+ALTER TABLE reading ALTER COLUMN level TYPE NUMERIC(6, 2) USING level * 1.5 + raw
+
+query
+SELECT id, level FROM reading ORDER BY level NULLS FIRST
+----
+3|NULL
+1|11.50
+2|28.00
+
+query
+SELECT id FROM reading WHERE level = 28
+----
+2
+
+statement count 1
+INSERT INTO reading (id) VALUES (4)
+
+query
+SELECT level FROM reading WHERE id = 4
+----
+1.00
+
+# Values that do not fit the new type stop the change, and nothing of it stays.
+statement ok
+ALTER TABLE reading ALTER COLUMN raw TYPE TEXT USING 'n' || raw
+
+statement error 22P02
+ALTER TABLE reading ALTER COLUMN raw TYPE INT
+
+statement error 22001
+ALTER TABLE reading ALTER COLUMN raw TYPE VARCHAR(2)
+
+statement error 22003
+ALTER TABLE reading ALTER COLUMN level TYPE NUMERIC(3, 2)
+
+statement error 42703
+ALTER TABLE reading ALTER COLUMN raw TYPE INT USING nothing + 1
+
+query
+SELECT id, raw, level FROM reading ORDER BY id
+----
+1|n10|11.50
+2|n25|28.00
+3|NULL|NULL
+4|NULL|1.00
+
+# A default that does not suit the new type, and a foreign key whose columns no longer match.
+statement error 42846
+ALTER TABLE reading ALTER COLUMN level TYPE DATE USING NULL
+
+statement ok
+CREATE TABLE probe (id INT PRIMARY KEY, reading INT REFERENCES reading)
+
+statement error 42804
+ALTER TABLE reading ALTER COLUMN id TYPE TEXT
+
+statement error 42804
+ALTER TABLE probe ALTER COLUMN reading TYPE TEXT
+
+statement ok
+ALTER TABLE probe ALTER COLUMN reading TYPE SMALLINT
+
+statement error 23503
+INSERT INTO probe VALUES (1, 9)
+
+statement ok
+INSERT INTO probe VALUES (1, 2)
+
+# Adding, changing and dropping in one statement.
+statement ok
+ALTER TABLE reading ADD COLUMN unit TEXT DEFAULT 'mm', DROP COLUMN at, ALTER COLUMN raw TYPE VARCHAR(8), RENAME COLUMN level TO value
+
+query
+SELECT id, raw, value, unit FROM reading ORDER BY id
+----
+1|n10|11.50|mm
+2|n25|28.00|mm
+3|NULL|NULL|mm
+4|NULL|1.00|mm
+
+# ---------------------------------------------------------------- rows that changed before, and snapshots
+
+statement ok
+CREATE TABLE history (id INT PRIMARY KEY, v INT)
+
+statement ok
+INSERT INTO history VALUES (1, 1), (2, 2), (3, 3)
+
+statement count 3
+UPDATE history SET v = v * 10
+
+statement count 1
+DELETE FROM history WHERE id = 2
+
+session reader
+
+statement ok
+BEGIN ISOLATION LEVEL REPEATABLE READ
+
+query
+SELECT id, v FROM history ORDER BY id
+----
+1|10
+3|30
+
+session main
+
+statement count 1
+UPDATE history SET v = 31 WHERE id = 3
+
+statement ok
+ALTER TABLE history ADD COLUMN w TEXT DEFAULT 'w', ALTER COLUMN v TYPE BIGINT
+
+statement count 1
+INSERT INTO history VALUES (4, 40, 'x')
+
+query
+SELECT id, v, w FROM history ORDER BY id
+----
+1|10|w
+3|31|w
+4|40|x
+
+# The older snapshot still sees its rows, in the new columns.
+
+session reader
+
+query
+SELECT id, v, w FROM history ORDER BY id
+----
+1|10|w
+3|30|w
+
+statement ok
+COMMIT
+
+session main
+
+statement ok
+VACUUM
+
+query
+SELECT id, v, w FROM history ORDER BY id
+----
+1|10|w
+3|31|w
+4|40|x
+
+# ---------------------------------------------------------------- after another restart
+
+reopen
+
+query
+SELECT id, raw, value, unit FROM reading ORDER BY id
+----
+1|n10|11.50|mm
+2|n25|28.00|mm
+3|NULL|NULL|mm
+4|NULL|1.00|mm
+
+query
+SELECT id FROM reading WHERE value = 28
+----
+2
+
+statement error 23505
+INSERT INTO reading (id) VALUES (4)
+
+statement count 1
+INSERT INTO reading (id) VALUES (5)
+
+query
+SELECT value, unit FROM reading WHERE id = 5
+----
+1.00|mm
+
+statement error 23503
+INSERT INTO probe VALUES (2, 9)
+
+query
+SELECT price FROM item ORDER BY price NULLS FIRST
+----
+NULL
+0.10
+3.50
+
+query
+SELECT id, v, w FROM history ORDER BY id
+----
+1|10|w
+3|31|w
+4|40|x
+
+query
+SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'reading' ORDER BY ordinal_position
+----
+id|bigint
+raw|varchar
+value|numeric
+unit|text

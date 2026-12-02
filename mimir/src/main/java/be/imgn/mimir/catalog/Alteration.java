@@ -2,16 +2,19 @@ package be.imgn.mimir.catalog;
 
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
+import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.Exprs;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Statement;
+import be.imgn.mimir.type.Casts;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
@@ -33,7 +36,10 @@ public final class Alteration {
                     Statement.SetDefault.class, (a, s) -> a.setDefault((Statement.SetDefault) s),
                     Statement.SetNotNull.class, (a, s) -> a.setNotNull((Statement.SetNotNull) s),
                     Statement.AddConstraint.class, (a, s) -> a.addConstraint((Statement.AddConstraint) s),
-                    Statement.DropConstraint.class, (a, s) -> a.dropConstraint((Statement.DropConstraint) s));
+                    Statement.DropConstraint.class, (a, s) -> a.dropConstraint((Statement.DropConstraint) s),
+                    Statement.AddColumn.class, (a, s) -> a.addColumn((Statement.AddColumn) s),
+                    Statement.DropColumn.class, (a, s) -> a.dropColumn((Statement.DropColumn) s),
+                    Statement.AlterType.class, (a, s) -> a.alterType((Statement.AlterType) s));
 
     private static final Statement.TableConstraint DROPPED = new Statement.Check("", new Expr.Literal(null));
 
@@ -43,6 +49,8 @@ public final class Alteration {
     private final List<Statement.TableConstraint> constraints;
     private final Map<String, Statement.CreateTable> others = new LinkedHashMap<>();
     private final Map<String, String> renamedIndexes = new HashMap<>();
+    private final List<Source> sources = new ArrayList<>();
+    private boolean copy;
     private String name;
     private boolean validate;
     private boolean references;
@@ -53,6 +61,9 @@ public final class Alteration {
         this.name = table.name();
         this.columns = new ArrayList<>(table.definition().columns());
         this.constraints = new ArrayList<>(table.definition().constraints());
+        for (int i = 0; i < columns.size(); i++) {
+            sources.add(new Source(i, false, null));
+        }
     }
 
     /**
@@ -68,12 +79,7 @@ public final class Alteration {
     public static Alteration of(Catalog catalog, Table table, List<Statement.AlterAction> actions) {
         Alteration alteration = new Alteration(catalog, table);
         for (Statement.AlterAction action : actions) {
-            BiConsumer<Alteration, Statement.AlterAction> handler = ACTIONS.get(action.getClass());
-            if (handler == null) {
-                throw new MimirException(
-                        SqlState.FEATURE_NOT_SUPPORTED, "this ALTER TABLE action is not supported yet");
-            }
-            handler.accept(alteration, action);
+            Objects.requireNonNull(ACTIONS.get(action.getClass())).accept(alteration, action);
         }
         return alteration;
     }
@@ -129,6 +135,126 @@ public final class Alteration {
      */
     public boolean references() {
         return references;
+    }
+
+    /**
+     * Tells whether the stored columns change, so that the rows must be written again in a new heap.
+     *
+     * @return whether to copy the table
+     */
+    public boolean copy() {
+        return copy;
+    }
+
+    /**
+     * Returns where the value of each column of the altered table comes from.
+     *
+     * @return one source per column, in the order of the new definition
+     */
+    public List<Source> sources() {
+        return List.copyOf(sources);
+    }
+
+    // ---------------------------------------------------------------- stored columns
+
+    private void addColumn(Statement.AddColumn add) {
+        Statement.ColumnDef column = add.column();
+        if (find(column.name()) >= 0) {
+            if (add.ifNotExists()) {
+                return;
+            }
+            throw new MimirException(
+                    SqlState.DUPLICATE_COLUMN,
+                    "column \"" + column.name() + "\" of relation \"" + name + "\" already exists");
+        }
+        columns.add(column);
+        sources.add(new Source(-1, false, null));
+        Statement.CreateTable canonical = TableDefinition.of(name, definition()).canonical();
+        columns.clear();
+        columns.addAll(canonical.columns());
+        constraints.clear();
+        constraints.addAll(canonical.constraints());
+        copy = true;
+        references |= column.references() != null;
+    }
+
+    private void dropColumn(Statement.DropColumn drop) {
+        int position = find(drop.column());
+        if (position < 0 && drop.ifExists()) {
+            return;
+        }
+        position(drop.column());
+        if (columns.size() == 1) {
+            throw new MimirException(SqlState.FEATURE_NOT_SUPPORTED, "a table cannot lose its only column");
+        }
+        for (Statement.TableConstraint constraint : List.copyOf(constraints)) {
+            if (uses(constraint, drop.column())) {
+                dropWithColumn(constraint, drop);
+            }
+        }
+        columns.remove(position);
+        sources.remove(position);
+        copy = true;
+    }
+
+    private static boolean uses(Statement.TableConstraint constraint, String column) {
+        return switch (constraint) {
+            case Statement.PrimaryKey key -> key.columns().contains(column);
+            case Statement.Unique key -> key.columns().contains(column);
+            case Statement.ForeignKey key -> key.columns().contains(column);
+            case Statement.Check check -> {
+                boolean[] found = {false};
+                Exprs.walk(
+                        check.condition(),
+                        e -> found[0] |= e instanceof Expr.Column c && c.name().equals(column));
+                yield found[0];
+            }
+        };
+    }
+
+    /** Removes a constraint whose column goes; what depends on it must go too, which needs CASCADE. */
+    private void dropWithColumn(Statement.TableConstraint constraint, Statement.DropColumn drop) {
+        if (constraint instanceof Statement.Check check && !drop.cascade()) {
+            throw new MimirException(
+                    SqlState.DEPENDENT_OBJECTS_STILL_EXIST,
+                    "cannot drop column \"" + drop.column() + "\" of table \"" + name + "\" because constraint \""
+                            + check.name() + "\" depends on it");
+        }
+        constraints.remove(constraint);
+        String what = "column " + drop.column();
+        if (constraint instanceof Statement.PrimaryKey key) {
+            dropDependents(key.columns(), true, drop.cascade(), what);
+        } else if (constraint instanceof Statement.Unique key) {
+            dropDependents(key.columns(), false, drop.cascade(), what);
+        }
+    }
+
+    private void alterType(Statement.AlterType change) {
+        int position = position(change.column());
+        Statement.ColumnDef column = columns.get(position);
+        if (column.identity() && Casts.physical(change.type().kind()) != TypeKind.BIGINT) {
+            throw new MimirException(
+                    SqlState.INVALID_TABLE_DEFINITION,
+                    "identity column \"" + column.name() + "\" must stay of an integer type");
+        }
+        columns.set(
+                position,
+                new Statement.ColumnDef(
+                        column.name(),
+                        change.type(),
+                        column.notNull(),
+                        false,
+                        false,
+                        column.identity(),
+                        column.defaultValue(),
+                        column.defaultText(),
+                        null,
+                        null));
+        Source source = sources.get(position);
+        if (source.from() >= 0) {
+            sources.set(position, new Source(source.from(), true, change.using()));
+        }
+        copy = true;
     }
 
     // ---------------------------------------------------------------- renames
@@ -384,6 +510,16 @@ public final class Alteration {
                 SqlState.UNDEFINED_OBJECT,
                 "constraint \"" + constraint + "\" of relation \"" + name + "\" does not exist");
     }
+
+    /**
+     * Where the value of a column of the altered table comes from.
+     *
+     * @param from the position of the column in the table as it was, or -1 for a new column, which gets its default
+     * @param converted whether the value must be brought to another type
+     * @param using computes the new value from the row as it was, or null to cast the old value
+     */
+    public record Source(
+            int from, boolean converted, @Nullable Expr using) {}
 
     /** Changes a foreign key, keeps it, or drops it. */
     @FunctionalInterface

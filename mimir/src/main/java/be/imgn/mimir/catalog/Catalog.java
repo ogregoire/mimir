@@ -243,6 +243,15 @@ public final class Catalog {
     }
 
     /**
+     * Creates an empty heap, for the rows of a table that is being written again.
+     *
+     * @return the heap
+     */
+    public HeapFile createHeap() {
+        return HeapFile.create(pool);
+    }
+
+    /**
      * Replaces a table by what an alteration makes of it. The rows stay where they are, or are those of another heap
      * that the caller has filled in the new layout; in that case every index is created empty for the caller to fill.
      *

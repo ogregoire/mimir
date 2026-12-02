@@ -134,7 +134,7 @@ final class Modifier {
     }
 
     /** Takes the next identity value, first seeding the counter from the rows already stored. */
-    private static Object nextIdentity(Table table, int column) {
+    static Object nextIdentity(Table table, int column) {
         AtomicLong counter = table.identity();
         synchronized (counter) {
             if (counter.get() == Table.IDENTITY_UNKNOWN) {

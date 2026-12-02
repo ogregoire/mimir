@@ -45,8 +45,8 @@ Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
 - [x] The statement and the actions that only change the catalog: renames, defaults, `NOT NULL`,
   adding and dropping constraints (`catalog.Alteration`, `Catalog.alter`, `exec.Alterer`). Script
   `16_alter_table.test`.
-- [ ] The actions that change the stored columns, by copying the table: add column, drop
-  column, change type.
+- [x] The actions that change the stored columns, by copying the table: add column, drop
+  column, change type (`exec.TableCopy`).
 - [ ] Crash and concurrency tests, documents, ADR 0015.
 
 ## Next milestone: 9. Performance pass
