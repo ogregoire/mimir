@@ -32,7 +32,8 @@ public final class UndoNote {
     private static final Map<Byte, BiFunction<BufferPool, ByteBuffer, Undo>> DECODERS = Map.of(
             RemoveVersion.KIND, (pool, in) -> new RemoveVersion(HeapFile.open(pool, in.getLong()), in.getLong()),
             ClearMark.KIND, (pool, in) -> new ClearMark(HeapFile.open(pool, in.getLong()), in.getLong()),
-            RemoveEntry.KIND, (pool, in) -> new RemoveEntry(BTree.open(pool, in.getLong()), remaining(in)));
+            RemoveEntry.KIND, (pool, in) -> new RemoveEntry(BTree.open(pool, in.getLong()), remaining(in)),
+            RestoreTuple.KIND, (pool, in) -> new RestoreTuple(HeapFile.open(pool, in.getLong()), remaining(in)));
 
     private UndoNote() {}
 

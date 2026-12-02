@@ -161,3 +161,39 @@ query
 SELECT id, owner, balance FROM acct WHERE id = 1
 ----
 1|ann|2
+
+# A failing definition leaves the catalog as it was.
+
+statement error 42P01
+DROP TABLE acct, nosuch
+
+statement error 42P07
+CREATE TABLE acct (id INT)
+
+query
+EXPLAIN SELECT owner FROM acct WHERE id = 1
+----
+Project (1 columns)
+  Filter
+    Index Scan using acct_pkey on acct (1 key columns)
+
+query
+SELECT owner FROM acct WHERE id = 1
+----
+ann
+
+statement error 23505
+INSERT INTO acct VALUES (1, 'dup', 0)
+
+reopen
+
+query
+SELECT owner FROM acct WHERE balance = 2
+----
+ann
+
+statement ok
+DROP TABLE acct
+
+statement ok
+CREATE TABLE acct (id INT)

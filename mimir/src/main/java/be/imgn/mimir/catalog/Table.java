@@ -22,7 +22,7 @@ public final class Table {
     private final DataType[] types;
     private final List<Expr> checks;
     private final HeapFile heap;
-    private final long catalogTid;
+    private volatile long catalogTid;
     private final List<Index> indexes = new CopyOnWriteArrayList<>();
     private final AtomicLong identity = new AtomicLong(IDENTITY_UNKNOWN);
     private final ReentrantLock keyLock = new ReentrantLock();
@@ -163,5 +163,10 @@ public final class Table {
 
     long catalogTid() {
         return catalogTid;
+    }
+
+    /** Records where the catalog row of the object lives after it was stored again. */
+    void catalogTid(long tid) {
+        catalogTid = tid;
     }
 }

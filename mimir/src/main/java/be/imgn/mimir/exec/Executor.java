@@ -27,10 +27,10 @@ public final class Executor {
             Map.entry(Statement.Update.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.Delete.class, (x, s, sql, p) -> x.modify(s, p)),
             Map.entry(Statement.Truncate.class, (x, s, sql, p) -> x.modify(s, p)),
-            Map.entry(Statement.CreateTable.class, (x, s, sql, p) -> x.createTable((Statement.CreateTable) s, sql)),
-            Map.entry(Statement.DropTable.class, (x, s, sql, p) -> x.dropTable((Statement.DropTable) s)),
+            Map.entry(Statement.CreateTable.class, (x, s, sql, c) -> x.createTable((Statement.CreateTable) s, sql, c)),
+            Map.entry(Statement.DropTable.class, (x, s, sql, c) -> x.dropTable((Statement.DropTable) s, c)),
             Map.entry(Statement.CreateIndex.class, (x, s, sql, c) -> x.createIndex((Statement.CreateIndex) s, c)),
-            Map.entry(Statement.DropIndex.class, (x, s, sql, p) -> x.dropIndex((Statement.DropIndex) s)),
+            Map.entry(Statement.DropIndex.class, (x, s, sql, c) -> x.dropIndex((Statement.DropIndex) s, c)),
             Map.entry(Statement.Vacuum.class, (x, s, sql, c) -> x.vacuum((Statement.Vacuum) s)),
             Map.entry(Statement.Explain.class, (x, s, sql, p) -> x.explain((Statement.Explain) s)));
     private static final Set<Class<? extends Statement>> DEFINITIONS = Set.of(
@@ -144,25 +144,19 @@ public final class Executor {
         return modifier.truncate((Statement.Truncate) statement, context);
     }
 
-    private Outcome createTable(Statement.CreateTable create, String sql) {
+    private Outcome createTable(Statement.CreateTable create, String sql, ExecContext context) {
         if (create.ifNotExists() && catalog.table(Catalog.localName(create.name())) != null) {
             return Outcome.count(0);
         }
-        Table table = catalog.createTable(create, sql);
-        try {
-            RowRules.validate(table);
-        } catch (MimirException e) {
-            catalog.dropTable(table);
-            throw e;
-        }
+        RowRules.validate(catalog.createTable(create, sql, context.transaction()));
         return Outcome.count(0);
     }
 
-    private Outcome dropTable(Statement.DropTable drop) {
+    private Outcome dropTable(Statement.DropTable drop, ExecContext context) {
         for (QualifiedName name : drop.names()) {
             Table table = catalog.table(Catalog.localName(name));
             if (table != null) {
-                catalog.dropTable(table);
+                catalog.dropTable(table, context.transaction());
             } else if (!drop.ifExists()) {
                 throw new MimirException(SqlState.UNDEFINED_TABLE, "table \"" + name + "\" does not exist");
             }
@@ -189,13 +183,8 @@ public final class Executor {
         if (create.ifNotExists() && catalog.index(name) != null) {
             return Outcome.count(0);
         }
-        Index index = catalog.createIndex(name, table, columns, descending, create.unique());
-        try {
-            TableWriter.scan(table, (tid, row, live) -> TableWriter.index(table, index, row, tid, live, context));
-        } catch (MimirException e) {
-            catalog.dropIndex(index);
-            throw e;
-        }
+        Index index = catalog.createIndex(name, table, columns, descending, create.unique(), context.transaction());
+        TableWriter.scan(table, (tid, row, live) -> TableWriter.index(table, index, row, tid, live, context));
         return Outcome.count(0);
     }
 
@@ -206,10 +195,10 @@ public final class Executor {
         }
     }
 
-    private Outcome dropIndex(Statement.DropIndex drop) {
+    private Outcome dropIndex(Statement.DropIndex drop, ExecContext context) {
         Index index = catalog.index(Catalog.localName(drop.name()));
         if (index != null) {
-            catalog.dropIndex(index);
+            catalog.dropIndex(index, context.transaction());
         } else if (!drop.ifExists()) {
             throw new MimirException(SqlState.UNDEFINED_OBJECT, "index \"" + drop.name() + "\" does not exist");
         }

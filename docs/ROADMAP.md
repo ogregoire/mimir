@@ -37,7 +37,7 @@ page. The design is recorded in ADR 0011 as it lands. Steps, in order, one commi
 4. [x] Atomic groups for B+tree splits and file creation; heap tail repair on open.
 5. [x] Undo as data, stored in the same log record as the change it undoes; compensation
    records; `COMMIT`/`ABORT`; commit waits for the log.
-6. [ ] DDL undo: a crash in the middle of `CREATE`/`DROP` leaves the catalog as before.
+6. [x] DDL undo: a crash in the middle of `CREATE`/`DROP` leaves the catalog as before.
 7. [ ] Recovery (analysis, redo, undo of losers) and checkpoints; crash tests with
    fault-injecting stores.
 8. [x] Public durability option: `Mimir.open(Path, DatabaseOptions)`, `Durability.SYNC`

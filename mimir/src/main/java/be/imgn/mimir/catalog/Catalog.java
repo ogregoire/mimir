@@ -14,9 +14,15 @@ import be.imgn.mimir.storage.HeapCursor;
 import be.imgn.mimir.storage.HeapFile;
 import be.imgn.mimir.storage.Mem;
 import be.imgn.mimir.storage.Page;
+import be.imgn.mimir.tx.RemoveVersion;
+import be.imgn.mimir.tx.RestoreTuple;
+import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TxManager;
+import be.imgn.mimir.tx.Undo;
+import be.imgn.mimir.tx.UndoNote;
 import be.imgn.mimir.type.RowCodec;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -24,6 +30,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongConsumer;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -158,20 +165,23 @@ public final class Catalog {
      *
      * @param definition the parsed {@code CREATE TABLE}
      * @param sql the text of that statement
+     * @param transaction the transaction of the statement; the table disappears again unless it commits
      * @return the new table
      * @throws MimirException if the name is taken or the definition is invalid
      */
-    public Table createTable(Statement.CreateTable definition, String sql) {
+    public Table createTable(Statement.CreateTable definition, String sql, Transaction transaction) {
         String name = localName(definition.name());
         requireFree(name);
         TableDefinition parsed = TableDefinition.of(name, definition);
         HeapFile tableHeap = HeapFile.create(pool);
-        long tid = record(KIND_TABLE, name, tableHeap.headPage(), sql);
+        long tid = record(new Object[] {KIND_TABLE, name, tableHeap.headPage(), sql}, transaction);
         Table table = parsed.build(tableHeap, tid);
         tables.put(name, table);
         generation.incrementAndGet();
+        transaction.log(new Unrecord(tid, () -> tables.remove(name)));
         for (TableDefinition.Key key : parsed.keys()) {
-            createIndex(key.indexName(), table, key.columns(), new boolean[key.columns().length], true);
+            boolean[] ascending = new boolean[key.columns().length];
+            createIndex(key.indexName(), table, key.columns(), ascending, true, transaction);
         }
         return table;
     }
@@ -184,10 +194,12 @@ public final class Catalog {
      * @param columns the positions of the indexed columns
      * @param descending for each indexed column, whether it is ordered descending
      * @param unique whether the index enforces uniqueness
+     * @param transaction the transaction of the statement; the index disappears again unless it commits
      * @return the new index, already attached to the table
      * @throws MimirException if the name is taken
      */
-    public Index createIndex(String name, Table table, int[] columns, boolean[] descending, boolean unique) {
+    public Index createIndex(
+            String name, Table table, int[] columns, boolean[] descending, boolean unique, Transaction transaction) {
         requireFree(name);
         BTree tree = BTree.create(pool);
         StringBuilder sql = new StringBuilder(unique ? "CREATE UNIQUE INDEX " : "CREATE INDEX ");
@@ -197,11 +209,16 @@ public final class Catalog {
                     .append(quote(table.columns().get(columns[i]).name()));
             sql.append(descending[i] ? " DESC" : "");
         }
-        long tid = record(KIND_INDEX, name, tree.rootPage(), sql.append(')').toString());
+        Object[] row = {KIND_INDEX, name, tree.rootPage(), sql.append(')').toString()};
+        long tid = record(row, transaction);
         Index index = new Index(name, table.name(), columns, descending, unique, tree, tid);
         indexes.put(name, index);
         table.indexes().add(index);
         generation.incrementAndGet();
+        transaction.log(new Unrecord(tid, () -> {
+            indexes.remove(name);
+            table.indexes().remove(index);
+        }));
         return index;
     }
 
@@ -209,12 +226,16 @@ public final class Catalog {
      * Removes a table and its indexes.
      *
      * @param table the table to drop
+     * @param transaction the transaction of the statement; the table is back unless it commits
      */
-    public void dropTable(Table table) {
+    public void dropTable(Table table, Transaction transaction) {
         for (Index index : List.copyOf(table.indexes())) {
-            dropIndex(index);
+            dropIndex(index, transaction);
         }
-        heap.delete(table.catalogTid());
+        erase(table.catalogTid(), transaction, tid -> {
+            table.catalogTid(tid);
+            tables.put(table.name(), table);
+        });
         tables.remove(table.name());
         generation.incrementAndGet();
     }
@@ -268,12 +289,19 @@ public final class Catalog {
      * Removes an index.
      *
      * @param index the index to drop
+     * @param transaction the transaction of the statement; the index is back unless it commits
      */
-    public void dropIndex(Index index) {
-        heap.delete(index.catalogTid());
+    public void dropIndex(Index index, Transaction transaction) {
+        Table table = tables.get(index.table());
+        erase(index.catalogTid(), transaction, tid -> {
+            index.catalogTid(tid);
+            indexes.put(index.name(), index);
+            if (table != null) {
+                table.indexes().add(index);
+            }
+        });
         indexes.remove(index.name());
         generation.incrementAndGet();
-        Table table = tables.get(index.table());
         if (table != null) {
             table.indexes().remove(index);
         }
@@ -303,9 +331,24 @@ public final class Catalog {
         }
     }
 
-    private long record(String kind, String name, long root, String sql) {
-        byte[] row = RowCodec.encode(new Object[] {kind, name, root, sql}, ROW_TYPES, 0);
-        return heap.insert(MemorySegment.ofArray(row));
+    /** Stores a catalog row, logged so that a crash before the transaction commits removes it again. */
+    private long record(Object[] values, Transaction transaction) {
+        long xid = transaction.writeXid();
+        long head = heap.headPage();
+        byte[] row = RowCodec.encode(values, ROW_TYPES, 0);
+        return heap.insert(MemorySegment.ofArray(row), tid -> UndoNote.forward(xid, RemoveVersion.encode(head, tid)));
+    }
+
+    /** Removes a catalog row, logged so that a crash before the transaction commits stores it again. */
+    private void erase(long tid, Transaction transaction, LongConsumer restored) {
+        long xid = transaction.writeXid();
+        byte[][] row = new byte[1][];
+        heap.read(
+                tid,
+                (page, offset, length) -> row[0] = page.asSlice(offset, length).toArray(ValueLayout.JAVA_BYTE));
+        byte[] bytes = Objects.requireNonNull(row[0], "the catalog row of a known object is missing");
+        heap.delete(tid, UndoNote.forward(xid, RestoreTuple.encode(heap.headPage(), bytes)));
+        transaction.log(new Rerecord(new RestoreTuple(heap, bytes), restored));
     }
 
     /** Rebuilds the in-memory catalog from the catalog heap: tables first, then their indexes. */
@@ -352,5 +395,50 @@ public final class Catalog {
 
     private static String quote(String identifier) {
         return '"' + identifier.replace("\"", "\"\"") + '"';
+    }
+
+    /** Undoes the creation of an object: its catalog row goes, and it is forgotten in memory. */
+    private final class Unrecord implements Undo {
+        private final long tid;
+        private final Runnable forget;
+
+        Unrecord(long tid, Runnable forget) {
+            this.tid = tid;
+            this.forget = forget;
+        }
+
+        @Override
+        public void undo(byte[] compensation) {
+            heap.delete(tid, compensation);
+            forget.run();
+            generation.incrementAndGet();
+        }
+
+        @Override
+        public byte[] encode() {
+            return RemoveVersion.encode(heap.headPage(), tid);
+        }
+    }
+
+    /** Undoes the dropping of an object: its catalog row is stored again, and it is known in memory again. */
+    private final class Rerecord implements Undo {
+        private final RestoreTuple row;
+        private final LongConsumer restored;
+
+        Rerecord(RestoreTuple row, LongConsumer restored) {
+            this.row = row;
+            this.restored = restored;
+        }
+
+        @Override
+        public void undo(byte[] compensation) {
+            restored.accept(row.restore(compensation));
+            generation.incrementAndGet();
+        }
+
+        @Override
+        public byte[] encode() {
+            return row.encode();
+        }
     }
 }

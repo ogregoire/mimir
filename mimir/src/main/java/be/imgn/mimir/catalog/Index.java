@@ -11,7 +11,7 @@ public final class Index {
     private final boolean[] descending;
     private final boolean unique;
     private final BTree tree;
-    private final long catalogTid;
+    private volatile long catalogTid;
 
     Index(String name, String table, int[] columns, boolean[] descending, boolean unique, BTree tree, long catalogTid) {
         this.name = name;
@@ -90,5 +90,10 @@ public final class Index {
 
     long catalogTid() {
         return catalogTid;
+    }
+
+    /** Records where the catalog row of the object lives after it was stored again. */
+    void catalogTid(long tid) {
+        catalogTid = tid;
     }
 }
