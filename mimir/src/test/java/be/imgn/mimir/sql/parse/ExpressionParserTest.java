@@ -12,11 +12,11 @@ import static be.imgn.mimir.sql.ast.BinaryOp.OR;
 import static be.imgn.mimir.sql.ast.BinaryOp.SUB;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import be.imgn.mimir.DataType;
+import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.BinaryOp;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.Query;
-import be.imgn.mimir.type.DataType;
-import be.imgn.mimir.type.TypeKind;
 import java.math.BigDecimal;
 import java.util.List;
 import org.jspecify.annotations.Nullable;

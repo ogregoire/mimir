@@ -1,6 +1,6 @@
 package be.imgn.mimir.sql.ast;
 
-import be.imgn.mimir.type.DataType;
+import be.imgn.mimir.DataType;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 

@@ -1,13 +1,13 @@
 package be.imgn.mimir.sql.parse;
 
+import be.imgn.mimir.DataType;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.SqlState;
+import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.BinaryOp;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
-import be.imgn.mimir.type.DataType;
-import be.imgn.mimir.type.TypeKind;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumMap;

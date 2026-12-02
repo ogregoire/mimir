@@ -1,10 +1,10 @@
 package be.imgn.mimir.sql.parse;
 
+import be.imgn.mimir.DataType;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.sql.ast.Statement;
-import be.imgn.mimir.type.DataType;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;

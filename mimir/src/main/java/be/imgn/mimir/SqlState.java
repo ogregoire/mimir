@@ -9,6 +9,72 @@ public final class SqlState {
     /** The requested feature is not supported. */
     public static final String FEATURE_NOT_SUPPORTED = "0A000";
 
+    /** A string is too long for its column. */
+    public static final String STRING_TOO_LONG = "22001";
+
+    /** A number does not fit its type. */
+    public static final String NUMERIC_OUT_OF_RANGE = "22003";
+
+    /** A value cannot be converted to the requested type. */
+    public static final String INVALID_DATETIME_FORMAT = "22007";
+
+    /** Division by zero. */
+    public static final String DIVISION_BY_ZERO = "22012";
+
+    /** A text value is not a valid representation of the requested type. */
+    public static final String INVALID_TEXT_REPRESENTATION = "22P02";
+
+    /** A NOT NULL column received a null. */
+    public static final String NOT_NULL_VIOLATION = "23502";
+
+    /** A foreign key constraint is violated. */
+    public static final String FOREIGN_KEY_VIOLATION = "23503";
+
+    /** A unique or primary key constraint is violated. */
+    public static final String UNIQUE_VIOLATION = "23505";
+
+    /** A CHECK constraint is violated. */
+    public static final String CHECK_VIOLATION = "23514";
+
+    /** A statement is not allowed in the current transaction state. */
+    public static final String INVALID_TRANSACTION_STATE = "25000";
+
+    /** The transaction was rolled back because of a concurrent update. */
+    public static final String SERIALIZATION_FAILURE = "40001";
+
+    /** A value has the wrong type for its use. */
+    public static final String DATATYPE_MISMATCH = "42804";
+
+    /** A cast between two types does not exist. */
+    public static final String CANNOT_COERCE = "42846";
+
+    /** A column reference matches more than one column. */
+    public static final String AMBIGUOUS_COLUMN = "42702";
+
+    /** A column does not exist. */
+    public static final String UNDEFINED_COLUMN = "42703";
+
+    /** A function or operator does not exist for the given argument types. */
+    public static final String UNDEFINED_FUNCTION = "42883";
+
+    /** A table does not exist. */
+    public static final String UNDEFINED_TABLE = "42P01";
+
+    /** A parameter was not given a value. */
+    public static final String UNDEFINED_PARAMETER = "42P02";
+
+    /** A table or index of that name already exists. */
+    public static final String DUPLICATE_TABLE = "42P07";
+
+    /** A column is specified more than once. */
+    public static final String DUPLICATE_COLUMN = "42701";
+
+    /** An aggregate or GROUP BY is used incorrectly. */
+    public static final String GROUPING_ERROR = "42803";
+
+    /** A table definition is invalid. */
+    public static final String INVALID_TABLE_DEFINITION = "42P16";
+
     /** A named object such as a type does not exist. */
     public static final String UNDEFINED_OBJECT = "42704";
 

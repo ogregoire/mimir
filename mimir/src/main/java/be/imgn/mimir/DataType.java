@@ -1,4 +1,4 @@
-package be.imgn.mimir.type;
+package be.imgn.mimir;
 
 /**
  * A SQL data type with its modifiers.

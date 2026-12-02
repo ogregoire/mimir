@@ -1,6 +1,6 @@
 package be.imgn.mimir.sql.parse;
 
-import be.imgn.mimir.type.TypeKind;
+import be.imgn.mimir.TypeKind;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 

@@ -1,4 +1,4 @@
-package be.imgn.mimir.type;
+package be.imgn.mimir;
 
 /** The families of SQL types Mimir knows. */
 public enum TypeKind {

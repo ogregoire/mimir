@@ -4,13 +4,13 @@ import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import be.imgn.mimir.DataType;
 import be.imgn.mimir.MimirException;
+import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.sql.ast.Expr;
 import be.imgn.mimir.sql.ast.QualifiedName;
 import be.imgn.mimir.sql.ast.Query;
 import be.imgn.mimir.sql.ast.Statement;
-import be.imgn.mimir.type.DataType;
-import be.imgn.mimir.type.TypeKind;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
