@@ -30,6 +30,9 @@ public final class SqlState {
     /** The transaction has failed; only a rollback is accepted. */
     public static final String IN_FAILED_SQL_TRANSACTION = "25P02";
 
+    /** The database is already open, here or in another process. */
+    public static final String OBJECT_IN_USE = "55006";
+
     /** A lock could not be obtained in time. */
     public static final String LOCK_NOT_AVAILABLE = "55P03";
 

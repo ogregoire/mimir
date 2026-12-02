@@ -301,6 +301,18 @@ class MimirTest {
     }
 
     @Test
+    void aDirectoryIsOpenedByOneDatabaseAtATime() {
+        try (Database database = Mimir.open(dir)) {
+            assertSqlState(() -> Mimir.open(dir), "55006");
+            database.connect().execute("CREATE TABLE t (id INT)").close();
+        }
+        try (Database database = Mimir.open(dir);
+                Session session = database.connect()) {
+            assertThat(text(session.execute("SELECT count(*) FROM t"))).isEqualTo("0\n");
+        }
+    }
+
+    @Test
     void closedSessionsAndDatabasesRefuseWork() {
         Database database = Mimir.open(dir);
         Session session = database.connect();

@@ -28,7 +28,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 
 `mimir-jdbc` over the exported API only. Steps, in order, one commit each:
 
-1. [ ] Exclusive lock on the data file: a directory cannot be opened twice (`55006`).
+1. [x] Exclusive lock on the data file: a directory cannot be opened twice (`55006`).
 2. [ ] Public API additions the driver needs: `PreparedQuery.kind()` (`StatementKind`),
    `Session.prepare(sql, returning)` for generated keys, `OffsetDateTime` parameters.
 3. [ ] Catalog through SQL: `information_schema.tables`, `information_schema.columns`,

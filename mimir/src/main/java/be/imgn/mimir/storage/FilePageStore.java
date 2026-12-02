@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.concurrent.atomic.AtomicLong;
@@ -34,10 +35,27 @@ public final class FilePageStore implements PageStore {
         try {
             FileChannel channel = FileChannel.open(
                     path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+            if (!lock(channel)) {
+                channel.close();
+                throw new MimirException(
+                        SqlState.OBJECT_IN_USE, "page file " + path + " is in use by another database instance");
+            }
             long size = channel.size();
             return new FilePageStore(path, channel, size / PAGE_SIZE);
         } catch (IOException e) {
             throw new MimirException(SqlState.IO_ERROR, "cannot open page file " + path, e);
+        }
+    }
+
+    /**
+     * Takes the exclusive lock that keeps a file from being opened twice, in this process or another. It is held until
+     * the channel is closed.
+     */
+    private static boolean lock(FileChannel channel) throws IOException {
+        try {
+            return channel.tryLock() != null;
+        } catch (OverlappingFileLockException e) {
+            return false;
         }
     }
 
