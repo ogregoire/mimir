@@ -25,7 +25,7 @@ Later, deliberately deferred (abstractions are kept ready, see `ARCHITECTURE.md`
 Plan (design in ADR 0002; details are recorded in ADR 0009 as they land). Steps, in order, one
 commit each:
 
-1. [ ] `tx` core: `TxManager`, `Transaction` (undo log, savepoints, waits), `Snapshot`,
+1. [x] `tx` core: `TxManager`, `Transaction` (undo log, savepoints, waits), `Snapshot`,
    `TupleHeader`.
 2. [ ] `ExecContext` handed to `Operator.open`; tuple header reserved in stored rows.
 3. [ ] Versioned rows under the existing lock: visibility in scans, version-aware unique checks,

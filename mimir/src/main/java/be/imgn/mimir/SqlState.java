@@ -12,6 +12,15 @@ public final class SqlState {
     /** A prepared statement does not exist, or no longer. */
     public static final String INVALID_SQL_STATEMENT_NAME = "26000";
 
+    /** A savepoint does not exist. */
+    public static final String INVALID_SAVEPOINT_SPECIFICATION = "3B001";
+
+    /** Transactions wait for each other in a cycle; this one was chosen to fail. */
+    public static final String DEADLOCK_DETECTED = "40P01";
+
+    /** The statement was interrupted. */
+    public static final String QUERY_CANCELED = "57014";
+
     /** A subquery used as an expression returned more than one row. */
     public static final String CARDINALITY_VIOLATION = "21000";
 
