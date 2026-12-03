@@ -13,6 +13,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
@@ -32,6 +33,7 @@ final class Operators {
         private final Table table;
         private @Nullable HeapCursor cursor;
         private @Nullable Snapshot snapshot;
+        private @Nullable ExecContext running;
 
         SeqScan(Table table) {
             this.table = table;
@@ -41,13 +43,16 @@ final class Operators {
         public void open(ExecContext context) {
             cursor = table.heap().cursor();
             snapshot = context.snapshot();
+            running = context;
         }
 
         @Override
         public Object @Nullable [] next() {
             HeapCursor scan = cursor;
             Snapshot view = snapshot;
-            while (scan != null && view != null && scan.next()) {
+            ExecContext context = running;
+            while (scan != null && view != null && context != null && scan.next()) {
+                context.check();
                 if (view.sees(scan.page(), scan.offset())) {
                     return TableWriter.decode(table, scan.page(), scan.offset(), scan.length());
                 }
@@ -335,6 +340,7 @@ final class Operators {
         private final Eval[] rightKeys;
         private final Map<GroupKey, List<Integer>> buckets = new HashMap<>();
         private @Nullable List<Integer> candidates;
+        private @Nullable ExecContext running;
 
         Join(
                 Operator left,
@@ -361,6 +367,7 @@ final class Operators {
         @Override
         public void open(ExecContext context) {
             params = context.params();
+            running = context;
             left.open(context);
             right.open(context);
             List<Object[]> rows = new ArrayList<>();
@@ -381,7 +388,9 @@ final class Operators {
 
         @Override
         public Object @Nullable [] next() {
+            ExecContext context = Objects.requireNonNull(running);
             while (!leftDone) {
+                context.check();
                 if (leftRow == null) {
                     Object[] outer = left.next();
                     leftRow = outer;

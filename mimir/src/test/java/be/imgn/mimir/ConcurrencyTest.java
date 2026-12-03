@@ -1,8 +1,10 @@
 package be.imgn.mimir;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -12,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ConcurrencyTest {
 
     private static final int THREADS = 8;
+    private static final Duration LONG = Duration.ofSeconds(30);
     private static final int KEYS = 12;
     private static final String ORPHANS = "SELECT count(*) FROM child c WHERE c.parent IS NOT NULL"
             + " AND NOT EXISTS (SELECT 1 FROM parent p WHERE p.id = c.parent)";
@@ -454,6 +458,113 @@ class ConcurrencyTest {
             assertThat(delete.get(60, TimeUnit.SECONDS)).isEqualTo("23503");
             assertThat(scalar(holder, "SELECT count(*) FROM parent")).isEqualTo(2);
             assertThat(scalar(holder, "SELECT count(*) FROM child")).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void aWaitForALockEndsAtTheLockTimeout() throws Exception {
+        try (Database database = Mimir.open(dir, RELAXED);
+                Session holder = database.connect();
+                Session waiter = database.connect()) {
+            holder.execute("CREATE TABLE parent (id INT PRIMARY KEY, v INT)").close();
+            holder.execute("CREATE TABLE child (id INT PRIMARY KEY, parent INT REFERENCES parent)")
+                    .close();
+            holder.execute("INSERT INTO parent VALUES (1, 0), (2, 0)").close();
+            assertThat(waiter.lockTimeout()).isEqualTo(Duration.ZERO);
+            waiter.lockTimeout(Duration.ofMillis(150));
+
+            holder.execute("BEGIN").close();
+            assertThat(count(holder, "UPDATE parent SET v = 1 WHERE id = 1")).isEqualTo(1);
+            assertThat(count(holder, "DELETE FROM parent WHERE id = 2")).isEqualTo(1);
+            long started = System.nanoTime();
+            assertThat(outcome(waiter, "UPDATE parent SET v = 2 WHERE id = 1")).isEqualTo("55P03");
+            assertThat(outcome(waiter, "INSERT INTO parent VALUES (2, 9)")).isEqualTo("55P03");
+            assertThat(outcome(waiter, "INSERT INTO child VALUES (1, 2)")).isEqualTo("55P03");
+            assertThat(outcome(waiter, "CREATE INDEX parent_v ON parent (v)")).isEqualTo("55P03");
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isBetween(Duration.ofMillis(500), LONG);
+            assertThat(scalar(waiter, "SELECT count(*) FROM parent")).isEqualTo(2);
+            holder.execute("COMMIT").close();
+
+            assertThat(scalar(waiter, "SELECT v FROM parent WHERE id = 1")).isEqualTo(1);
+            assertThat(outcome(waiter, "UPDATE parent SET v = 2 WHERE id = 1")).isEqualTo("ok");
+            assertThat(outcome(waiter, "CREATE INDEX parent_v ON parent (v)")).isEqualTo("ok");
+
+            waiter.execute("BEGIN").close();
+            waiter.execute("SAVEPOINT before").close();
+            holder.execute("BEGIN").close();
+            holder.execute("UPDATE parent SET v = 3 WHERE id = 1").close();
+            assertThat(outcome(waiter, "UPDATE parent SET v = 4 WHERE id = 1")).isEqualTo("55P03");
+            assertThat(outcome(waiter, "SELECT 1")).isEqualTo("25P02");
+            waiter.execute("ROLLBACK TO before").close();
+            holder.execute("ROLLBACK").close();
+            assertThat(outcome(waiter, "UPDATE parent SET v = 4 WHERE id = 1")).isEqualTo("ok");
+            waiter.execute("COMMIT").close();
+            assertThat(scalar(holder, "SELECT v FROM parent WHERE id = 1")).isEqualTo(4);
+        }
+    }
+
+    @Test
+    void aWaitingStatementStopsWhenCancelledOrTimedOut() throws Exception {
+        try (Database database = Mimir.open(dir, RELAXED);
+                Session holder = database.connect();
+                Session waiter = database.connect();
+                ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            holder.execute("CREATE TABLE t (id INT PRIMARY KEY, v INT)").close();
+            holder.execute("INSERT INTO t VALUES (1, 0)").close();
+            waiter.cancel();
+            assertThat(outcome(waiter, "UPDATE t SET v = v + 1 WHERE id = 1")).isEqualTo("ok");
+
+            holder.execute("BEGIN").close();
+            holder.execute("UPDATE t SET v = 10 WHERE id = 1").close();
+            Future<String> blocked = pool.submit(() -> outcome(waiter, "UPDATE t SET v = 20 WHERE id = 1"));
+            assertThatThrownBy(() -> blocked.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            waiter.cancel();
+            assertThat(blocked.get(60, TimeUnit.SECONDS)).isEqualTo("57014");
+
+            waiter.statementTimeout(Duration.ofMillis(150));
+            assertThat(outcome(waiter, "DELETE FROM t WHERE id = 1")).isEqualTo("57014");
+            waiter.statementTimeout(Duration.ZERO);
+            holder.execute("COMMIT").close();
+            assertThat(outcome(waiter, "UPDATE t SET v = v + 1 WHERE id = 1")).isEqualTo("ok");
+            assertThat(scalar(holder, "SELECT v FROM t WHERE id = 1")).isEqualTo(11);
+        }
+    }
+
+    @Test
+    void aRunningStatementStopsWhenCancelledOrTimedOut() throws Exception {
+        String many = " FROM n a, n b, n c, n d";
+        try (Database database = Mimir.open(dir, RELAXED);
+                Session session = database.connect();
+                ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            session.execute("CREATE TABLE n (i INT PRIMARY KEY)").close();
+            session.execute("CREATE TABLE big (i INT)").close();
+            for (int i = 0; i < 120; i++) {
+                session.execute("INSERT INTO n VALUES (?)", i).close();
+            }
+            Future<String> insert = pool.submit(() -> outcome(session, "INSERT INTO big SELECT a.i" + many));
+            assertThatThrownBy(() -> insert.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            session.cancel();
+            assertThat(insert.get(60, TimeUnit.SECONDS)).isEqualTo("57014");
+            assertThat(scalar(session, "SELECT count(*) FROM big")).isZero();
+
+            session.statementTimeout(Duration.ofMillis(200));
+            long started = System.nanoTime();
+            assertThat(outcome(session, "SELECT count(*)" + many)).isEqualTo("57014");
+            assertThat(outcome(session, "UPDATE n SET i = i WHERE i IN (SELECT a.i" + many + ")"))
+                    .isEqualTo("57014");
+            assertThat(outcome(session, "CREATE TABLE copy (i INT)")).isEqualTo("ok");
+            assertThatThrownBy(() -> {
+                        try (Result rows = session.execute("SELECT a.i" + many)) {
+                            while (rows.next()) {
+                                assertThat(rows.get(0)).isNotNull();
+                            }
+                        }
+                    })
+                    .isInstanceOfSatisfying(
+                            MimirException.class, e -> assertThat(e.sqlState()).isEqualTo("57014"));
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(LONG);
+            session.statementTimeout(Duration.ZERO);
+            assertThat(scalar(session, "SELECT count(*) FROM n")).isEqualTo(120);
         }
     }
 

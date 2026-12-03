@@ -20,6 +20,7 @@ public final class TxManager {
     public static final long FIRST_XID = 1L;
 
     private static final long RESERVED_AT_ONCE = 4096;
+    private static final long WAIT_SLICE_MILLIS = 10;
 
     private final Object lock = new Object();
     private final TreeMap<Long, Transaction> active = new TreeMap<>();
@@ -131,7 +132,8 @@ public final class TxManager {
      * @param waiter the transaction that waits
      * @param xid the id of the transaction it waits for; returns at once if that one is not in progress
      * @throws MimirException with SQLSTATE 40P01 if waiting would close a cycle of transactions waiting for each other,
-     *     or 57014 if the thread is interrupted
+     *     55P03 if the wait lasts longer than the waiter's lock timeout, or 57014 if the waiter's statement is
+     *     cancelled or times out, or the thread is interrupted
      */
     public void awaitEnd(Transaction waiter, long xid) {
         Transaction target;
@@ -147,8 +149,15 @@ public final class TxManager {
         if (target == null) {
             return;
         }
+        Watch watch = waiter.watch();
+        long started = System.nanoTime();
         try {
-            target.awaitEnd();
+            while (!target.ended(WAIT_SLICE_MILLIS)) {
+                watch.check();
+                if (watch.lockTimeoutNanos() > 0 && System.nanoTime() - started >= watch.lockTimeoutNanos()) {
+                    throw new MimirException(SqlState.LOCK_NOT_AVAILABLE, "canceling statement due to lock timeout");
+                }
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new MimirException(SqlState.QUERY_CANCELED, "interrupted while waiting for a transaction", e);

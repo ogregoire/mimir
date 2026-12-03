@@ -5,6 +5,7 @@ import be.imgn.mimir.SqlState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -26,6 +27,7 @@ public final class Transaction {
     private boolean ended;
     private @Nullable Snapshot kept;
     private @Nullable Transaction waitingFor;
+    private Watch watch = Watch.NONE;
 
     Transaction(TxManager manager, Isolation isolation) {
         this.manager = manager;
@@ -202,9 +204,27 @@ public final class Transaction {
         manager.awaitEnd(this, other);
     }
 
-    /** Blocks until the transaction has ended. */
-    void awaitEnd() throws InterruptedException {
-        end.await();
+    /** Blocks until the transaction has ended or some time has passed; returns whether it has ended. */
+    boolean ended(long millis) throws InterruptedException {
+        return end.await(millis, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Returns the limits of the statement the transaction is running.
+     *
+     * @return the watch, {@link Watch#NONE} when nothing limits the work
+     */
+    public Watch watch() {
+        return watch;
+    }
+
+    /**
+     * Sets the limits of the statement the transaction runs next.
+     *
+     * @param limits the watch of the statement
+     */
+    public void watch(Watch limits) {
+        watch = limits;
     }
 
     /**

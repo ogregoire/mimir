@@ -28,6 +28,8 @@ final class KeySearch {
     /** Says that a version changed while it was being judged, so that the search must start again. */
     private static final long CHANGED = -3L;
 
+    private static final int CHECK_MASK = 0x3FF;
+
     private KeySearch() {}
 
     /**
@@ -148,7 +150,11 @@ final class KeySearch {
     private static long byHeap(Table table, int[] columns, byte[] wanted, List<Row> rows, Transaction tx) {
         HeapCursor cursor = table.heap().cursor();
         Version version = new Version();
+        int read = 0;
         while (cursor.next()) {
+            if ((++read & CHECK_MASK) == 0) {
+                tx.watch().check();
+            }
             version.read(table, cursor.page(), cursor.offset(), cursor.length());
             long pending = version.judge(cursor.tid(), table, columns, wanted, rows, tx);
             if (pending != Versions.SETTLED) {

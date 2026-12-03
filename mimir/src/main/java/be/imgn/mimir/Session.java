@@ -1,5 +1,6 @@
 package be.imgn.mimir;
 
+import java.time.Duration;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -41,6 +42,44 @@ public interface Session extends AutoCloseable {
      * @throws MimirException if the statement is not valid SQL
      */
     PreparedQuery prepare(String sql, List<String> returning);
+
+    /**
+     * Asks the statement this session is running to stop. It may be called from any thread; the statement then fails
+     * with SQLSTATE 57014, like any failed statement. Nothing happens if no statement is running.
+     */
+    void cancel();
+
+    /**
+     * Returns how long a statement of this session waits for a transaction that holds a row it needs, or for the
+     * schema, before it fails with SQLSTATE 55P03.
+     *
+     * @return the limit, zero for none
+     */
+    Duration lockTimeout();
+
+    /**
+     * Sets how long a statement of this session waits for a lock; it applies to the statements that start after.
+     *
+     * @param limit the limit, zero for none
+     * @throws IllegalArgumentException if the limit is negative
+     */
+    void lockTimeout(Duration limit);
+
+    /**
+     * Returns how long a statement of this session runs, the reading of its result included, before it fails with
+     * SQLSTATE 57014.
+     *
+     * @return the limit, zero for none
+     */
+    Duration statementTimeout();
+
+    /**
+     * Sets how long a statement of this session runs; it applies to the statements that start after.
+     *
+     * @param limit the limit, zero for none
+     * @throws IllegalArgumentException if the limit is negative
+     */
+    void statementTimeout(Duration limit);
 
     /** Ends the session. */
     @Override

@@ -57,6 +57,7 @@ final class TableCopy {
     void run() {
         HeapCursor cursor = from.heap().cursor();
         while (cursor.next()) {
+            context.check();
             MemorySegment page = cursor.page();
             long offset = cursor.offset();
             live = TupleHeader.xmax(page, offset) == TupleHeader.NONE;

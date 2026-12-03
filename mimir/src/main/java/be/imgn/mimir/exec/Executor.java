@@ -243,7 +243,10 @@ public final class Executor {
             return Outcome.count(0);
         }
         Index index = catalog.createIndex(name, table, columns, descending, create.unique(), context.transaction());
-        TableWriter.scan(table, (tid, row, live) -> TableWriter.index(table, index, row, tid, live, context));
+        TableWriter.scan(table, (tid, row, live) -> {
+            context.check();
+            TableWriter.index(table, index, row, tid, live, context);
+        });
         return Outcome.count(0);
     }
 

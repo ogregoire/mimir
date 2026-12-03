@@ -33,6 +33,7 @@ final class IndexScan implements RowSource {
     private long tid = -1;
     private Object @Nullable [] row;
     private @Nullable Snapshot snapshot;
+    private @Nullable ExecContext running;
 
     /**
      * Creates a scan.
@@ -62,6 +63,7 @@ final class IndexScan implements RowSource {
     public void open(ExecContext context) {
         Object[] params = context.params();
         snapshot = context.snapshot();
+        running = context;
         cursor = null;
         Object[] values = new Object[prefix.length + 1];
         for (int i = 0; i < prefix.length; i++) {
@@ -82,7 +84,9 @@ final class IndexScan implements RowSource {
     @Override
     public Object @Nullable [] next() {
         BTreeCursor scan = cursor;
-        while (scan != null && scan.next()) {
+        ExecContext context = running;
+        while (scan != null && context != null && scan.next()) {
+            context.check();
             if (pastStop(scan)) {
                 cursor = null;
                 return null;

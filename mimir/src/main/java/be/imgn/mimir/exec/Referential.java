@@ -206,6 +206,7 @@ final class Referential {
             Transaction transaction = context.transaction();
             Table table = Objects.requireNonNull(catalog.table(key.table()));
             for (KeySearch.Row row : KeySearch.rows(table, columns(key), values, transaction)) {
+                context.check();
                 if (row.creator() != transaction.xid() && !context.snapshot().committed(row.creator())) {
                     throw transaction.conflict();
                 }

@@ -5,6 +5,8 @@ import be.imgn.mimir.MimirException;
 import be.imgn.mimir.Result;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.exec.Prepared;
+import be.imgn.mimir.tx.Transaction;
+import be.imgn.mimir.tx.Watch;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -19,6 +21,8 @@ final class StreamingResult implements Result {
     private final EngineSession session;
     private final Prepared.Cursor cursor;
     private final Runnable release;
+    private final Transaction transaction;
+    private final Watch watch;
     private Object @Nullable [] row;
     private boolean released;
     private boolean revoked;
@@ -30,10 +34,12 @@ final class StreamingResult implements Result {
      * @param cursor the open execution
      * @param release gives back the snapshot, and ends the transaction if it only served this query
      */
-    StreamingResult(EngineSession session, Prepared.Cursor cursor, Runnable release) {
+    StreamingResult(EngineSession session, Prepared.Cursor cursor, Runnable release, Transaction transaction) {
         this.session = session;
         this.cursor = cursor;
         this.release = release;
+        this.transaction = transaction;
+        this.watch = transaction.watch();
     }
 
     @Override
@@ -61,9 +67,13 @@ final class StreamingResult implements Result {
             boolean fetched = false;
             row = null;
             try {
+                transaction.watch(watch);
+                session.watching(watch);
+                watch.check();
                 row = released ? null : cursor.next();
                 fetched = true;
             } finally {
+                session.watching(Watch.NONE);
                 if (!fetched) {
                     session.failedReading();
                 }

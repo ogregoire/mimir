@@ -49,7 +49,19 @@ resolved per catalog generation. Tests: `16_alter_table.test`, `SqlPrinterTest`,
 On the way, a bug of the foreign-key work was found and fixed: a referencing row whose deletion
 was being rolled back could be taken for deleted (`KeySearch`).
 
-## Current milestone: 9. Performance pass
+## In progress: timeouts and cancellation
+
+Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
+
+- [x] Engine and API: a `tx.Watch` per running statement, looked at between 10 ms slices of
+  every wait for a transaction or for the schema lock and every 1024 rows of the row loops;
+  `Session.cancel()`, `lockTimeout`, `statementTimeout`; defaults in `DatabaseOptions`.
+  `55P03` on a lock timeout, `57014` on a statement timeout or a cancel.
+- [ ] `SET` / `RESET` / `SHOW lock_timeout | statement_timeout`.
+- [ ] Driver: `cancel()`, `setQueryTimeout`, URL properties.
+- [ ] Documents.
+
+## Next milestone: 9. Performance pass
 
 Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
 each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.

@@ -14,7 +14,9 @@ import be.imgn.mimir.tx.Isolation;
 import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TupleHeader;
+import be.imgn.mimir.tx.Watch;
 import be.imgn.mimir.tx.WriteConflict;
+import java.time.Duration;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -55,6 +57,9 @@ final class EngineSession implements Session {
     private @Nullable Transaction block;
     private boolean failed;
     private long stamp;
+    private volatile Watch current = Watch.NONE;
+    private volatile Duration lockTimeout;
+    private volatile Duration statementTimeout;
 
     static {
         LEVELS.put(Statement.Isolation.READ_COMMITTED, Isolation.READ_COMMITTED);
@@ -63,6 +68,48 @@ final class EngineSession implements Session {
 
     EngineSession(Engine engine) {
         this.engine = engine;
+        this.lockTimeout = engine.options().lockTimeout();
+        this.statementTimeout = engine.options().statementTimeout();
+    }
+
+    @Override
+    public void cancel() {
+        Watch running = current;
+        if (running != Watch.NONE) {
+            running.cancel();
+        }
+    }
+
+    @Override
+    public Duration lockTimeout() {
+        return lockTimeout;
+    }
+
+    @Override
+    public void lockTimeout(Duration limit) {
+        lockTimeout = nonNegative(limit);
+    }
+
+    @Override
+    public Duration statementTimeout() {
+        return statementTimeout;
+    }
+
+    @Override
+    public void statementTimeout(Duration limit) {
+        statementTimeout = nonNegative(limit);
+    }
+
+    private static Duration nonNegative(Duration limit) {
+        if (limit.isNegative()) {
+            throw new IllegalArgumentException("a timeout cannot be negative");
+        }
+        return limit;
+    }
+
+    /** Makes a watch the one a cancel request reaches, while its statement runs or its result is read. */
+    void watching(Watch watch) {
+        current = watch;
     }
 
     @Override
@@ -108,19 +155,22 @@ final class EngineSession implements Session {
             BiConsumer<EngineSession, Statement> control = CONTROL.get(statement.getClass());
             Transaction transaction = block;
             Result result;
+            Watch watch = control != null ? Watch.NONE : new Watch(statementTimeout, lockTimeout);
+            current = watch;
             if (control != null) {
                 control.accept(this, statement);
                 result = new MaterializedResult(Outcome.count(0));
             } else if (transaction == null) {
                 result = prepared.isQuery()
-                        ? query(prepared, values)
-                        : new MaterializedResult(engine.autocommit(prepared, values));
+                        ? query(prepared, values, watch)
+                        : new MaterializedResult(engine.autocommit(prepared, values, watch));
             } else {
-                result = inBlock(transaction, prepared, values);
+                result = inBlock(transaction, prepared, values, watch);
             }
             done = true;
             return result;
         } finally {
+            current = Watch.NONE;
             failed |= !done && block != null;
         }
     }
@@ -246,7 +296,7 @@ final class EngineSession implements Session {
     }
 
     /** Runs a statement of a block. The schema lock is kept from the block's first write to its end. */
-    private Result inBlock(Transaction transaction, Prepared prepared, Object[] values) {
+    private Result inBlock(Transaction transaction, Prepared prepared, Object[] values, Watch watch) {
         requireNotFailed();
         if (prepared.definesSchema()) {
             throw new MimirException(
@@ -256,8 +306,9 @@ final class EngineSession implements Session {
         if (prepared.statement() instanceof Statement.Vacuum) {
             throw new MimirException(SqlState.ACTIVE_SQL_TRANSACTION, "VACUUM cannot run inside a transaction block");
         }
+        transaction.watch(watch);
         if (stamp == 0) {
-            stamp = engine.lockShared();
+            stamp = engine.lockShared(watch);
         }
         try {
             engine.requireOpen();
@@ -272,11 +323,13 @@ final class EngineSession implements Session {
     }
 
     /** Runs a query outside a block in a transaction that ends when its result is closed. */
-    private Result query(Prepared prepared, Object[] values) {
-        long shared = engine.lockShared();
+    private Result query(Prepared prepared, Object[] values, Watch watch) {
+        long shared = engine.lockShared(watch);
         try {
             engine.requireOpen();
-            return open(engine.transactions().begin(Isolation.READ_COMMITTED), prepared, values, true);
+            Transaction transaction = engine.transactions().begin(Isolation.READ_COMMITTED);
+            transaction.watch(watch);
+            return open(transaction, prepared, values, true);
         } finally {
             engine.unlock(shared);
         }
@@ -296,7 +349,7 @@ final class EngineSession implements Session {
         boolean opened = false;
         try {
             StreamingResult result =
-                    new StreamingResult(this, prepared.open(new ExecContext(values, snapshot)), release);
+                    new StreamingResult(this, prepared.open(new ExecContext(values, snapshot)), release, transaction);
             results.add(result);
             opened = true;
             return result;
@@ -326,6 +379,7 @@ final class EngineSession implements Session {
     /** Runs a statement inside a savepoint, again whenever a concurrent update gets in its way. */
     private static Outcome statement(Transaction transaction, Prepared prepared, Object[] values) {
         for (int attempt = 0; attempt < Engine.MAX_RESTARTS; attempt++) {
+            transaction.watch().check();
             int mark = transaction.mark();
             Snapshot snapshot = transaction.nextCommand();
             boolean done = false;

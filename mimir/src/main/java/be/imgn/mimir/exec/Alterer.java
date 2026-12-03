@@ -49,7 +49,10 @@ final class Alterer {
             new TableCopy(table, now, altered.empty(), sources, context).run();
         } else {
             for (Index index : altered.empty()) {
-                TableWriter.scan(now, (tid, row, live) -> TableWriter.index(now, index, row, tid, live, context));
+                TableWriter.scan(now, (tid, row, live) -> {
+                    context.check();
+                    TableWriter.index(now, index, row, tid, live, context);
+                });
             }
         }
         if (change.references() || (change.validate() && !change.copy())) {
@@ -63,6 +66,7 @@ final class Alterer {
         RowRules rules = new RowRules(table, new ExprCompiler.Params());
         Referential referential = new Referential(catalog);
         TableWriter.scan(table, (tid, row, live) -> {
+            context.check();
             if (live) {
                 rules.apply(row.clone(), NO_VALUES);
                 if (references) {

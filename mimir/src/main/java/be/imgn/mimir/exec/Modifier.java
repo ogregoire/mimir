@@ -43,6 +43,7 @@ final class Modifier {
         Executor.requireParameters(params.count(), values);
         long count = 0;
         for (Object[] input : rows(source, context)) {
+            context.check();
             Object[] row = new Object[table.columns().size()];
             for (int i = 0; i < row.length; i++) {
                 row[i] = defaults[i] == null ? null : defaults[i].eval(row, values);
@@ -175,6 +176,7 @@ final class Modifier {
         Referential referential = new Referential(catalog);
         long count = 0;
         for (Match match : matches) {
+            context.check();
             Object[] row = match.row().clone();
             for (int i = 0; i < targets.length; i++) {
                 row[targets[i]] = sources[i].eval(match.row(), values);
@@ -207,6 +209,7 @@ final class Modifier {
         Referential referential = new Referential(catalog);
         long count = 0;
         for (Match match : matches) {
+            context.check();
             if (TableWriter.delete(table, match.tid(), context)) {
                 count++;
                 returning.add(match.row(), values);

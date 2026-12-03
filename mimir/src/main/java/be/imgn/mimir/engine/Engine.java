@@ -18,6 +18,7 @@ import be.imgn.mimir.tx.Isolation;
 import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.tx.Transaction;
 import be.imgn.mimir.tx.TxManager;
+import be.imgn.mimir.tx.Watch;
 import be.imgn.mimir.tx.WriteConflict;
 import be.imgn.mimir.type.Values;
 import be.imgn.mimir.wal.FileWal;
@@ -53,6 +54,7 @@ public final class Engine implements Database {
     private static final int DEFAULT_FRAMES = 4096;
     private static final String SCHEMA_LOCK_TIMEOUT = "mimir.schemaLockTimeoutMillis";
     private static final long DEFAULT_TIMEOUT = 10_000;
+    private static final long SHARED_ATTEMPT_MILLIS = 10;
 
     private final PageStore store;
     private final BufferPool pool;
@@ -64,11 +66,13 @@ public final class Engine implements Database {
     private final StampedLock schema = new StampedLock();
     private final TxManager transactions;
     private final Set<EngineSession> sessions = ConcurrentHashMap.newKeySet();
+    private final DatabaseOptions options;
     private final Duration schemaLockTimeout = Duration.ofMillis(Long.getLong(SCHEMA_LOCK_TIMEOUT, DEFAULT_TIMEOUT));
     private volatile boolean closed;
     private boolean flushed;
 
     private Engine(PageStore store, BufferPool pool, Catalog catalog, PageLog pageLog, DatabaseOptions options) {
+        this.options = options;
         this.wal = pageLog.wal();
         this.pageLog = pageLog;
         this.store = store;
@@ -165,8 +169,13 @@ public final class Engine implements Database {
     }
 
     /** Takes the schema lock shared, as every statement and every writing transaction holds it. */
-    long lockShared() {
-        return schema.readLock();
+    long lockShared(Watch watch) {
+        return lock(watch, watch.lockTimeoutNanos(), false);
+    }
+
+    /** The settings the database was opened with. */
+    DatabaseOptions options() {
+        return options;
     }
 
     void unlock(long stamp) {
@@ -246,11 +255,11 @@ public final class Engine implements Database {
     }
 
     /** Executes a statement outside a transaction block: it commits on its own. */
-    Outcome autocommit(Prepared prepared, Object[] values) {
-        long stamp = prepared.definesSchema() ? lockSchema() : schema.readLock();
+    Outcome autocommit(Prepared prepared, Object[] values, Watch watch) {
+        long stamp = prepared.definesSchema() ? lockSchema(watch) : lockShared(watch);
         try {
             requireOpen();
-            Outcome outcome = run(prepared, values);
+            Outcome outcome = run(prepared, values, watch);
             maintain();
             return outcome;
         } finally {
@@ -259,9 +268,10 @@ public final class Engine implements Database {
     }
 
     /** Runs a statement in a transaction of its own, again whenever a concurrent update gets in its way. */
-    private Outcome run(Prepared prepared, Object[] values) {
+    private Outcome run(Prepared prepared, Object[] values, Watch watch) {
         for (int attempt = 0; attempt < MAX_RESTARTS; attempt++) {
-            Outcome outcome = attempt(prepared, values);
+            watch.check();
+            Outcome outcome = attempt(prepared, values, watch);
             if (outcome != null) {
                 return outcome;
             }
@@ -270,8 +280,9 @@ public final class Engine implements Database {
     }
 
     /** Returns null if the statement met a row changed after its snapshot was taken; it has then been undone. */
-    private @Nullable Outcome attempt(Prepared prepared, Object[] values) {
+    private @Nullable Outcome attempt(Prepared prepared, Object[] values, Watch watch) {
         Transaction transaction = transactions.begin(Isolation.READ_COMMITTED);
+        transaction.watch(watch);
         Snapshot snapshot = transaction.nextCommand();
         try {
             Outcome outcome = prepared.execute(new ExecContext(values, snapshot));
@@ -289,21 +300,33 @@ public final class Engine implements Database {
      * Takes the schema lock exclusively. The attempts are short so that statements are never held up behind a
      * definition that itself waits for a long-running one.
      */
-    private long lockSchema() {
-        long deadline = System.nanoTime() + schemaLockTimeout.toNanos();
+    private long lockSchema(Watch watch) {
+        long limit = watch.lockTimeoutNanos() > 0 ? watch.lockTimeoutNanos() : schemaLockTimeout.toNanos();
+        return lock(watch, limit, true);
+    }
+
+    /** Takes the schema lock in short attempts, looking at the statement's watch between them. */
+    private long lock(Watch watch, long limitNanos, boolean exclusive) {
+        long started = System.nanoTime();
         try {
-            while (System.nanoTime() < deadline) {
-                long stamp = schema.tryWriteLock(1, TimeUnit.MILLISECONDS);
+            while (limitNanos == 0 || System.nanoTime() - started < limitNanos) {
+                long stamp = exclusive
+                        ? schema.tryWriteLock(1, TimeUnit.MILLISECONDS)
+                        : schema.tryReadLock(SHARED_ATTEMPT_MILLIS, TimeUnit.MILLISECONDS);
                 if (stamp != 0) {
                     return stamp;
                 }
+                watch.check();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new MimirException(SqlState.QUERY_CANCELED, "interrupted while waiting for the schema lock", e);
         }
         throw new MimirException(
-                SqlState.LOCK_NOT_AVAILABLE, "could not lock the schema: other statements or transactions are busy");
+                SqlState.LOCK_NOT_AVAILABLE,
+                exclusive
+                        ? "could not lock the schema: other statements or transactions are busy"
+                        : "canceling statement due to lock timeout");
     }
 
     void requireOpen() {
