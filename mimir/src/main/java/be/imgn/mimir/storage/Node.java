@@ -37,6 +37,15 @@ final class Node {
         return -low - 1;
     }
 
+    /** Tells whether a key sorts after every key that starts with the bytes of a bound. */
+    static boolean past(MemorySegment page, long offset, int keyLength, MemorySegment stop) {
+        long length = Math.min(keyLength, stop.byteSize());
+        long mismatch = MemorySegment.mismatch(page, offset, offset + length, stop, 0, length);
+        return mismatch >= 0
+                && Byte.toUnsignedInt(page.get(Mem.BYTE, offset + mismatch))
+                        > Byte.toUnsignedInt(stop.get(Mem.BYTE, mismatch));
+    }
+
     /** Returns the insertion slot encoded by a negative {@link #search} result, or the slot. */
     static int position(int searchResult) {
         return searchResult >= 0 ? searchResult : -searchResult - 1;

@@ -65,8 +65,9 @@ statement timeout or a cancel. Tests: `ConcurrencyTest`, `17_timeouts.test`, `St
 Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
 each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.
 
-- [ ] **Index seek without copying the leaf.** `BTreeCursor` allocates 8 KiB and copies a page
-  for every seek: 50 % of a point lookup, 95 % of its allocation.
+- [x] **Index seek without copying the leaf.** A scan told its bound copies only the entries it
+  can use when it ends within eight of them (`BTree.seek(from, stop)`), else a leaf as before.
+  Point lookups on one thread: 1.5 times; see `docs/BENCHMARKS.md`.
 - [ ] **Commit path.** `RELAXED`: no write call per commit (32 % of an update, 77 % of an
   insert); flush by size and from a background thread, which also spares evictions from forcing
   the log. `SYNC`: one force for all waiting commits (today 1.3 to 2.2 commits per force at 16

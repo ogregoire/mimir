@@ -183,10 +183,23 @@ public final class BTree {
      * @return a cursor positioned before the first key greater than or equal to {@code from}
      */
     public BTreeCursor seek(@Nullable MemorySegment from) {
+        return seek(from, null);
+    }
+
+    /**
+     * Starts an ascending scan that the caller will end at a bound. Knowing the bound lets a scan of a few keys copy
+     * those keys instead of a whole leaf; the caller still has to test each key against it.
+     *
+     * @param from the smallest key to return, or {@code null} to start at the first key
+     * @param stop the bound, or {@code null} for none: the caller reads no key that sorts after every key starting with
+     *     these bytes
+     * @return a cursor positioned before the first key greater than or equal to {@code from}
+     */
+    public BTreeCursor seek(@Nullable MemorySegment from, @Nullable MemorySegment stop) {
         MemorySegment start = from == null ? EMPTY_KEY : from;
         Frame leaf = findLeaf(start, false);
         try {
-            return new BTreeCursor(pool, leaf.data(), start);
+            return new BTreeCursor(pool, leaf.data(), start, stop);
         } finally {
             leaf.unlockShared();
             leaf.unpin();

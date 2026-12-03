@@ -40,7 +40,7 @@ final class KeySearch {
      */
     static long find(Table table, Index index, byte[] key, Transaction transaction) {
         MemorySegment prefix = MemorySegment.ofArray(key);
-        BTreeCursor cursor = index.tree().seek(prefix);
+        BTreeCursor cursor = index.tree().seek(prefix, prefix);
         long[] header = new long[2];
         long[] again = new long[2];
         while (cursor.next() && TableWriter.hasKey(cursor, prefix)) {
@@ -133,7 +133,7 @@ final class KeySearch {
             descending[i] = index.descending(i);
         }
         MemorySegment prefix = MemorySegment.ofArray(KeyCodec.encode(ordered, width, types, descending));
-        BTreeCursor cursor = index.tree().seek(prefix);
+        BTreeCursor cursor = index.tree().seek(prefix, prefix);
         Version version = new Version();
         while (cursor.next() && startsWith(cursor, prefix)) {
             long tid = cursor.value();

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
@@ -138,6 +139,53 @@ class BTreeTest {
                 assertThat(cursor.value()).isEqualTo(i);
             }
         }
+    }
+
+    @Test
+    void aScanGivenItsBoundReadsWhatAScanWithoutOneDoes() {
+        try (FilePageStore store = FilePageStore.open(dir.resolve("bounded"));
+                BufferPool pool = new BufferPool(store, 64, WriteBarrier.NONE)) {
+            BTree tree = BTree.create(pool);
+            assertThat(upTo(tree, "a", "z", true)).isEmpty();
+            Random random = new Random(7);
+            for (int i = 0; i < 6000; i++) {
+                int number = random.nextInt(4000);
+                tree.insert(key(String.format(Locale.ROOT, "k%04d/%d", number, random.nextInt(30))), i);
+            }
+            assertThat(store.pageCount()).isGreaterThan(10);
+            List<String> bounds = new ArrayList<>(List.of("", "a", "k", "k0", "k9999", "z", "k0000", "k3999/"));
+            for (int i = 0; i < 400; i++) {
+                String number = String.format(Locale.ROOT, "k%04d", random.nextInt(4100));
+                bounds.add(number);
+                bounds.add(number.substring(0, 2 + random.nextInt(3)));
+                bounds.add(number + "/" + random.nextInt(30));
+            }
+            for (String bound : bounds) {
+                List<String> expected = upTo(tree, bound, bound, false);
+                assertThat(upTo(tree, bound, bound, true))
+                        .as("prefix %s", bound)
+                        .isEqualTo(expected);
+                assertThat(expected).allMatch(key -> key.startsWith(bound));
+                String from = bound.isEmpty() ? bound : bound.substring(0, bound.length() - 1);
+                assertThat(upTo(tree, from, bound, true))
+                        .as("from %s to %s", from, bound)
+                        .isEqualTo(upTo(tree, from, bound, false));
+            }
+        }
+    }
+
+    /** The keys from a start up to a bound, read with or without telling the tree about the bound. */
+    private static List<String> upTo(BTree tree, String from, String stop, boolean bounded) {
+        MemorySegment bound = key(stop);
+        BTreeCursor cursor = bounded ? tree.seek(key(from), bound) : tree.seek(key(from));
+        List<String> keys = new ArrayList<>();
+        while (cursor.next() && !cursor.past(bound)) {
+            byte[] key = cursor.page()
+                    .asSlice(cursor.keyOffset(), cursor.keyLength())
+                    .toArray(ValueLayout.JAVA_BYTE);
+            keys.add(new String(key, StandardCharsets.UTF_8) + "=" + cursor.value());
+        }
+        return keys;
     }
 
     private static MemorySegment key(String key) {

@@ -7,7 +7,6 @@ import be.imgn.mimir.storage.BTreeCursor;
 import be.imgn.mimir.tx.Snapshot;
 import be.imgn.mimir.type.KeyCodec;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 
@@ -19,8 +18,6 @@ import org.jspecify.annotations.Nullable;
  */
 final class IndexScan implements RowSource {
 
-    private static final int BYTE_MASK = 0xFF;
-
     private final Table table;
     private final Index index;
     private final Eval[] prefix;
@@ -29,7 +26,7 @@ final class IndexScan implements RowSource {
     private final DataType[] types;
     private final boolean[] descending;
     private @Nullable BTreeCursor cursor;
-    private byte[] stop = new byte[0];
+    private MemorySegment stop = MemorySegment.ofArray(new byte[0]);
     private long tid = -1;
     private Object @Nullable [] row;
     private @Nullable Snapshot snapshot;
@@ -77,8 +74,8 @@ final class IndexScan implements RowSource {
         if (start == null || end == null) {
             return;
         }
-        stop = end;
-        cursor = index.tree().seek(MemorySegment.ofArray(start));
+        stop = MemorySegment.ofArray(end);
+        cursor = index.tree().seek(MemorySegment.ofArray(start), stop);
     }
 
     @Override
@@ -87,7 +84,7 @@ final class IndexScan implements RowSource {
         ExecContext context = running;
         while (scan != null && context != null && scan.next()) {
             context.check();
-            if (pastStop(scan)) {
+            if (scan.past(stop)) {
                 cursor = null;
                 return null;
             }
@@ -156,18 +153,5 @@ final class IndexScan implements RowSource {
         Object[] extended = Arrays.copyOf(values, values.length);
         extended[prefix.length] = value;
         return KeyCodec.encode(extended, prefix.length + 1, types, descending);
-    }
-
-    /** Whether the current entry sorts after every key that starts with the stop bytes. */
-    private boolean pastStop(BTreeCursor scan) {
-        MemorySegment page = scan.page();
-        long offset = scan.keyOffset();
-        int length = Math.min(scan.keyLength(), stop.length);
-        long mismatch = MemorySegment.mismatch(page, offset, offset + length, MemorySegment.ofArray(stop), 0, length);
-        if (mismatch < 0) {
-            return false;
-        }
-        int entry = page.get(ValueLayout.JAVA_BYTE, offset + mismatch) & BYTE_MASK;
-        return entry > (stop[(int) mismatch] & BYTE_MASK);
     }
 }
