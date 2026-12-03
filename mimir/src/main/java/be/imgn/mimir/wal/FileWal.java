@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 import java.util.zip.CRC32C;
@@ -37,12 +38,16 @@ public final class FileWal implements Wal {
     private static final int HEADER = 8;
     private static final int INITIAL_BUFFER = 1 << 16;
     private static final int MAX_BUFFERED = 8 << 20;
+    private static final int MAX_SPARE = 1 << 20;
     private static final String SUFFIX = ".wal";
 
     private final Path directory;
     private final int segmentSize;
     private final Object appendLock = new Object();
     private final ReentrantLock flushLock = new ReentrantLock();
+    private final Condition flushed = flushLock.newCondition();
+    private boolean flushing;
+    private byte[] spare = new byte[INITIAL_BUFFER];
     private final List<FileChannel> unforced = new ArrayList<>();
     private byte[] buffer = new byte[INITIAL_BUFFER];
     private int buffered;
@@ -129,36 +134,56 @@ public final class FileWal implements Wal {
 
     @Override
     public void write(long lsn) {
-        if (written >= lsn) {
-            return;
-        }
-        flushLock.lock();
-        try {
-            requireUsable();
-            drain();
-        } catch (IOException e) {
-            throw fail(e);
-        } finally {
-            flushLock.unlock();
+        if (written < lsn) {
+            flush(lsn, false);
         }
     }
 
     @Override
     public void force(long lsn) {
-        if (forced >= lsn) {
-            return;
+        if (forced < lsn) {
+            flush(lsn, true);
         }
+    }
+
+    /**
+     * Gets the log written, and forced if asked, up to a position. One thread flushes at a time and takes with it
+     * everything appended so far; the others wait for it without queueing, wake together when it is done, and only
+     * those it did not cover go on, one of them flushing for all.
+     */
+    private void flush(long lsn, boolean force) {
         flushLock.lock();
         try {
-            requireUsable();
-            if (forced < lsn) {
-                drain();
-                sync();
+            while ((force ? forced : written) < lsn) {
+                if (flushing) {
+                    flushed.awaitUninterruptibly();
+                } else {
+                    flushing = true;
+                    flushLock.unlock();
+                    try {
+                        requireUsable();
+                        drain();
+                        if (force) {
+                            sync();
+                        }
+                    } catch (IOException e) {
+                        throw fail(e);
+                    } finally {
+                        flushLock.lock();
+                        flushing = false;
+                        flushed.signalAll();
+                    }
+                }
             }
-        } catch (IOException e) {
-            throw fail(e);
         } finally {
             flushLock.unlock();
+        }
+    }
+
+    /** Waits for the thread that is flushing, if any, and keeps the others out; the caller holds the lock. */
+    private void awaitTurn() {
+        while (flushing) {
+            flushed.awaitUninterruptibly();
         }
     }
 
@@ -198,6 +223,7 @@ public final class FileWal implements Wal {
     public void discardBefore(long lsn) {
         flushLock.lock();
         try {
+            awaitTurn();
             long keep = Math.min(lsn, written) / segmentSize;
             for (long segment : segments()) {
                 if (segment < keep) {
@@ -216,6 +242,7 @@ public final class FileWal implements Wal {
     public void close() {
         flushLock.lock();
         try {
+            awaitTurn();
             if (failure == null) {
                 drain();
                 sync();
@@ -252,7 +279,7 @@ public final class FileWal implements Wal {
         }
     }
 
-    /** Writes the buffered records to their segments; the caller holds the flush lock. */
+    /** Writes the buffered records to their segments; the caller has the turn to flush. */
     private void drain() throws IOException {
         byte[] data;
         int length;
@@ -261,7 +288,7 @@ public final class FileWal implements Wal {
             data = buffer;
             length = buffered;
             position = appended - buffered;
-            buffer = new byte[INITIAL_BUFFER];
+            buffer = spare;
             buffered = 0;
         }
         int done = 0;
@@ -275,6 +302,7 @@ public final class FileWal implements Wal {
             }
             done += chunk;
         }
+        spare = data.length > MAX_SPARE ? new byte[INITIAL_BUFFER] : data;
         written = position + length;
     }
 
@@ -293,7 +321,7 @@ public final class FileWal implements Wal {
         return current;
     }
 
-    /** Forces what was written; the caller holds the flush lock. */
+    /** Forces what was written; the caller has the turn to flush. */
     private void sync() throws IOException {
         long target = written;
         for (FileChannel finished : unforced) {
