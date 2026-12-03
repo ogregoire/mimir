@@ -9,8 +9,8 @@ what it does not support is listed at the end.
 
 | | |
 |---|---|
-| URL | `jdbc:mimir:file:<directory>[?durability=sync\|relaxed&lockTimeout=<ms>&statementTimeout=<ms>]` |
-| Property | `durability` = `sync` (default) or `relaxed`; the URL wins over the property |
+| URL | `jdbc:mimir:file:<directory>[?durability=sync\|relaxed\|async&lockTimeout=<ms>&statementTimeout=<ms>]` |
+| Property | `durability` = `sync` (default), `relaxed` or `async` (see `Durability`); the URL wins over the property |
 | Reserved | `jdbc:mimir:mem:<name>`, `jdbc:mimir://host:port/db` (`0A000`) |
 
 The directory is created if absent. All connections to one directory in a JVM share one database:

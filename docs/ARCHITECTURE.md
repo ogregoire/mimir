@@ -169,8 +169,15 @@ or the key or tuple bytes.
 
 ## Durability — implemented
 
-- Commit: `Transaction.commit` → `TxLog.committed` appends `COMMIT` and waits for the log
-  (`FileWal.force` or `write`; concurrent callers share one force) → the transaction ends.
+- Commit: `Transaction.commit` → `TxLog.committed` appends `COMMIT` and, by the database's
+  `Durability`, waits for the log to be forced (`SYNC`), written (`RELAXED`) or not at all
+  (`ASYNC`) → the transaction ends.
+- The log is flushed by one thread at a time, outside the lock, taking everything appended so
+  far (`FileWal.flush`). The others wait on a condition, wake together when it is done, and
+  those it did not cover go on, one of them flushing for all: that is the group commit.
+- Under `ASYNC` a daemon thread per database (`engine.LogWriter`, the engine's only background
+  thread) writes and forces the log about every 100 ms; `close` stops it and writes the rest.
+  Whatever the level, a dirty page is written only after the log is forced up to its LSN.
 - Checkpoint (`Engine.checkpoint`): note the redo position, flush every dirty page (the flush
   waits for evictions in flight, each write forces the log first), sync the store, force a
   `CHECKPOINT` record, drop older segments. Every 64 MB of log, on close, after recovery.
@@ -248,6 +255,12 @@ Implemented:
   version headers (`exec.TableCopy`, ADR 0015).
 - Foreign keys are resolved from the definitions for each generation of the catalog
   (`Catalog.foreignKeys`, `Catalog.referencing`); nothing holds on to a resolved key.
+- A search of keys among all versions (`exec.KeySearch`) reads the index from a copy and the
+  versions afterwards. If it passed over anything, its "none" counts only if no writing
+  transaction ended while it ran (`TxManager.endings`); otherwise it searches again. Without
+  that, a row rewritten by a transaction that commits in between would be missed.
+- An index scan given its bound copies only the entries it can use when it ends within eight of
+  them, else a leaf (`BTree.seek(from, stop)`); either way it reads a private copy.
 - Unique and foreign keys are judged on every stored version, not on a snapshot, after the
   write they judge, waiting for the transactions in progress that created or deleted a version
   with the key (`exec.KeySearch`, ADR 0014). Every write of a row is reported to the

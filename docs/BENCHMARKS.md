@@ -210,3 +210,74 @@ and under `RELAXED` nothing else forces the log.
   aggregates over groups, sorts.
 - Other hardware, and other databases: the JDK-only rule excludes bringing one in to compare.
 - The buffer pool is fixed at 32 MiB with no public setting; no other size was measured.
+
+## 2026-12-03 — index seeks and the commit path
+
+Same machine as the baseline (4 virtual CPUs, ext4 on a virtual disk), Java 25.0.5, timed runs of
+5 s. "Before" is the build of the day before (commit `02060df`), "after" the build with the
+bounded index seek, the shared flush of the log and `Durability.ASYNC` (commit `aa8d510`). The two
+builds were run alternately, twice each; both values are given, because this machine's numbers
+move by up to a quarter between runs, and the factor is that of the sums. Operations per second.
+
+| Operation | Durability | Threads | Before | After | Factor |
+|---|---|---:|---:|---:|---:|
+| Point lookup by primary key | — | 1 | 286,310 / 288,964 | 447,783 / 464,492 | 1.59 |
+| Point lookup by primary key | — | 4 | 437,893 / 454,967 | 544,825 / 352,403 | 1.00 |
+| Range of 100 rows by primary key | — | 1 | 32,211 / 31,590 | 33,035 / 31,651 | 1.01 |
+| Range of 100 rows by primary key | — | 4 | 111,016 / 109,472 | 114,639 / 105,784 | 1.00 |
+| Insert one row | SYNC | 1 | 5,314 / 5,527 | 5,527 / 5,552 | 1.02 |
+| Insert one row | SYNC | 4 | 5,553 / 6,050 | 11,991 / 10,867 | 1.97 |
+| Insert one row | SYNC | 16 | 5,893 / 6,048 | 25,919 / 23,278 | 4.12 |
+| Insert one row | RELAXED | 1 | 52,367 / 55,526 | 142,527 / 141,775 | 2.64 |
+| Insert one row | RELAXED | 4 | 28,692 / 29,100 | 67,595 / 67,514 | 2.34 |
+| Insert one row | ASYNC | 1 | — | 173,067 / 166,685 | — |
+| Insert one row | ASYNC | 4 | — | 91,597 / 96,366 | — |
+| Update one row by primary key | SYNC | 1 | 3,932 / 3,944 | 4,483 / 4,677 | 1.16 |
+| Update one row by primary key | SYNC | 4 | 5,761 / 5,710 | 8,329 / 8,052 | 1.43 |
+| Update one row by primary key | SYNC | 16 | 5,720 / 5,714 | 18,459 / 18,494 | 3.23 |
+| Update one row by primary key | RELAXED | 1 | 28,697 / 27,030 | 45,186 / 46,075 | 1.64 |
+| Update one row by primary key | RELAXED | 4 | 18,466 / 16,037 | 31,106 / 31,973 | 1.83 |
+| Update one row by primary key | ASYNC | 1 | — | 51,244 / 50,449 | — |
+| Update one row by primary key | ASYNC | 4 | — | 39,934 / 40,509 | — |
+| Transaction: 2 reads, 2 updates | SYNC | 1 | 2,962 / 2,980 | 3,460 / 3,790 | 1.22 |
+| Transaction: 2 reads, 2 updates | SYNC | 4 | 5,843 / 5,260 | 6,025 / 6,764 | 1.15 |
+| Transaction: 2 reads, 2 updates | SYNC | 16 | 7,286 / 6,634 | 14,399 / 13,766 | 2.02 |
+| Transaction: 2 reads, 2 updates | RELAXED | 1 | 15,851 / 14,750 | 20,583 / 22,248 | 1.40 |
+| Transaction: 2 reads, 2 updates | RELAXED | 4 | 12,702 / 12,273 | 16,725 / 17,353 | 1.36 |
+| Transaction: 2 reads, 2 updates | ASYNC | 1 | — | 22,627 / 23,456 | — |
+| Transaction: 2 reads, 2 updates | ASYNC | 4 | — | 18,829 / 18,236 | — |
+
+Measured apart, with the seek change only (two runs each): a lookup of the same row over and
+over went from about 402,000 to 1,025,000 per second; a row with 100 or 900 dead versions is
+read as fast as before (0.98 and 1.05 times), since such a key has more than eight entries and
+takes the full copy of the leaf.
+
+Commits per force under `SYNC`, from the profile of the first run of each build:
+
+| Operation | Threads | Before | After |
+|---|---:|---:|---:|
+| Insert one row | 4 | 1.2 | 2.5 |
+| Insert one row | 16 | 1.3 | 7.4 |
+| Update one row | 4 | 1.5 | 2.3 |
+| Update one row | 16 | 1.6 | 7.6 |
+| Transaction | 16 | 2.7 | 6.6 |
+
+What the numbers say:
+
+- **Point lookups on one thread are 1.6 times as fast**; the copy of a leaf per seek is gone
+  for scans that end within eight entries. Range scans are unchanged, as expected.
+- **Point lookups on four threads did not move**, and vary more than anything else here
+  (352,000 to 545,000 for the same build). The profile shows the time going to the shared words
+  of read latches (`StampedLock.tryUnlockRead`, 15 %) and to the transaction manager's lock,
+  which every statement takes several times. That is now what limits concurrent reads.
+- **Commits under `SYNC` are shared**: at 16 threads one force serves about 7 commits, and
+  single-row writes run 3 to 4 times as fast. With one thread nothing changes: a commit is a
+  force.
+- **`RELAXED` gained more than expected**, 1.6 to 2.6 times, from the log no longer allocating
+  a 64 KiB buffer at every commit. It still makes its write per commit.
+- **`ASYNC` is 1.1 to 1.4 times `RELAXED`**, not the several times estimated before the buffer
+  was reused: once the allocation is gone, the write call that `ASYNC` saves is a smaller part.
+- **Writes on four threads are still slower than on one** under `RELAXED` and `ASYNC`: the lock
+  per table remains (next in milestone 9).
+
+Not measured again: scans, the larger-than-memory table, bytes of log per change.

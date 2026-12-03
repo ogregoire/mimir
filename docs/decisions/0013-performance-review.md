@@ -126,6 +126,18 @@ gain. They are listed in the order milestone 9 takes them.
 6. Every column of every row is decoded, read or not: 76 % of a full scan.
 7. The buffer pool is 32 MiB with no setting.
 
+## Corrections after measuring (2026-12-03)
+
+The first two items of the list above are done (`docs/BENCHMARKS.md`). Where the estimates and
+the measurements differ:
+
+- Item 1: estimated about 2 times for point lookups; measured 1.5 times on one thread and
+  nothing beyond noise on four, where the transaction manager's lock and shared latch words
+  now limit.
+- Item 2: `RELAXED` keeps its write per commit, because it promises that a commit survives a
+  crash of the process; the saving was moved to a new level, `ASYNC`. Reusing the log's buffer
+  alone made `RELAXED` commits much cheaper than estimated.
+
 ## Consequences
 
 - Milestone 9 starts with the items above, then decisions 1 and 4, and only then the batch

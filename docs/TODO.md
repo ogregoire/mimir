@@ -144,9 +144,9 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
 
 Measured in `docs/BENCHMARKS.md`; ordered and explained in the roadmap and ADR 0013.
 
-- [ ] Every index seek allocates 8 KiB and copies a leaf: half of a point lookup. (M9)
-- [ ] `RELAXED` writes to the log file at each commit; `SYNC` forces 1.3 to 2.2 commits per
-  force at 16 threads; evicting a dirty page forces the log from the evicting session. (M9)
+- [ ] Evicting a dirty page forces the log from the evicting session. (M9)
+- [ ] `ASYNC`'s interval (100 ms) is fixed, and there is no way to ask for one transaction to be
+  durable at once (PostgreSQL's `synchronous_commit` per transaction).
 - [ ] Every table is listed after every statement to look for a due vacuum. (M9)
 - [ ] Vacuum scans the whole table, in the foreground. (M9)
 - [ ] Every update adds an entry to every index, changed or not. (M9, heap-only updates)
@@ -154,7 +154,9 @@ Measured in `docs/BENCHMARKS.md`; ordered and explained in the roadmap and ADR 0
 - [ ] One row at a time through the operators; no batches, no vector kernels, expressions are
   interpreted (ADR 0005). (M9)
 - [ ] `BufferPool` does I/O while holding a page-table stripe lock.
-- [ ] Reads scale 2.0 times on 4 threads for point lookups: `TxManager` is one lock.
+- [ ] Point lookups do not scale past about 500,000 per second on 4 threads: every statement
+  takes the `TxManager` lock several times and shares the latch words of the schema lock and
+  of the index root.
 - [ ] A range scan fetches heap rows one index entry at a time; no index-only scans.
 - [ ] No read-ahead, no direct I/O, no asynchronous I/O.
 
