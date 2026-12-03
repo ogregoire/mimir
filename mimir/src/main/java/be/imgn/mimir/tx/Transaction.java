@@ -195,6 +195,15 @@ public final class Transaction {
     }
 
     /**
+     * Counts the writing transactions that have ended; see {@link TxManager#endings()}.
+     *
+     * @return the count
+     */
+    public long endings() {
+        return manager.endings();
+    }
+
+    /**
      * Waits until another transaction has ended.
      *
      * @param other the id of the transaction to wait for

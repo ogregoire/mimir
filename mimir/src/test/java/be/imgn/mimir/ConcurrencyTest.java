@@ -390,7 +390,7 @@ class ConcurrencyTest {
     private static int churn(Session session, int thread, String level, AtomicInteger next) {
         int stored = 0;
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (int round = 0; round < 250; round++) {
+        for (int round = 0; round < 1000; round++) {
             String sql = thread % 3 == 0 ? referencedChange(random) : referencingChange(random, next);
             session.execute("BEGIN ISOLATION LEVEL " + level).close();
             String result = outcome(session, sql);

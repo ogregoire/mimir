@@ -23,6 +23,7 @@ public final class TxManager {
     private static final long WAIT_SLICE_MILLIS = 10;
 
     private final Object lock = new Object();
+    private long endings;
     private final TreeMap<Long, Transaction> active = new TreeMap<>();
     private final IdentityHashMap<Snapshot, Integer> pins = new IdentityHashMap<>();
     private final XidReservation reservation;
@@ -225,7 +226,22 @@ public final class TxManager {
 
     void end(Transaction transaction) {
         synchronized (lock) {
-            active.remove(transaction.xid());
+            if (active.remove(transaction.xid()) != null) {
+                endings++;
+            }
+        }
+    }
+
+    /**
+     * Counts the transactions that have written and ended, by commit or by rollback. If the count is the same before
+     * and after reading several versions, no transaction's outcome changed in between: every version then seen as
+     * deleted by a transaction not in progress had been deleted for good before the reading began.
+     *
+     * @return the number of writing transactions ended so far
+     */
+    public long endings() {
+        synchronized (lock) {
+            return endings;
         }
     }
 }

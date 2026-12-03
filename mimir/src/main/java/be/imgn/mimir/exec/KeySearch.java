@@ -28,6 +28,9 @@ final class KeySearch {
     /** Says that a version changed while it was being judged, so that the search must start again. */
     private static final long CHANGED = -3L;
 
+    /** Says that no version has the key, but that some entries or versions were passed over on the way. */
+    private static final long PASSED_OVER = -4L;
+
     private static final int CHECK_MASK = 0x3FF;
 
     private KeySearch() {}
@@ -35,30 +38,57 @@ final class KeySearch {
     /**
      * Looks in an index for a version with exactly a key that exists for a writer.
      *
+     * <p>The index is read from a copy and the versions after it. A row rewritten by a transaction that commits in
+     * between shows its old version as deleted while its new one is not in the copy, so an answer of "none" that passed
+     * over anything counts only if no transaction ended meanwhile; else the search is made again.
+     *
      * @return {@link Versions#SETTLED} if there is one, the id of a transaction in progress whose end decides it, or
      *     {@link #NONE}
      */
     static long find(Table table, Index index, byte[] key, Transaction transaction) {
-        MemorySegment prefix = MemorySegment.ofArray(key);
-        BTreeCursor cursor = index.tree().seek(prefix, prefix);
-        long[] header = new long[2];
-        long[] again = new long[2];
-        while (cursor.next() && TableWriter.hasKey(cursor, prefix)) {
-            long tid = cursor.value();
-            boolean stored = Versions.header(table.heap(), tid, header);
-            long pending = stored ? Versions.pending(header[0], header[1], transaction) : Versions.SETTLED;
-            if (pending != Versions.SETTLED) {
-                return pending;
-            }
-            boolean stable = stored && Versions.header(table.heap(), tid, again) && Arrays.equals(header, again);
-            if (stored && !stable) {
-                return find(table, index, key, transaction);
-            }
-            if (stable && header[1] == TupleHeader.NONE && Arrays.equals(key, storedKey(table, index, tid))) {
-                return Versions.SETTLED;
+        while (true) {
+            long endings = transaction.endings();
+            long found = findOnce(table, index, key, transaction);
+            if (found != CHANGED && (found != PASSED_OVER || transaction.endings() == endings)) {
+                return found == PASSED_OVER ? NONE : found;
             }
         }
-        return NONE;
+    }
+
+    /** One reading of the index: as {@link #find}, or {@link #PASSED_OVER} for "none, having skipped versions". */
+    private static long findOnce(Table table, Index index, byte[] key, Transaction transaction) {
+        MemorySegment prefix = MemorySegment.ofArray(key);
+        BTreeCursor cursor = index.tree().seek(prefix, prefix);
+        boolean passedOver = false;
+        while (cursor.next() && TableWriter.hasKey(cursor, prefix)) {
+            long verdict = judge(table, index, key, cursor.value(), transaction);
+            if (verdict != PASSED_OVER) {
+                return verdict;
+            }
+            passedOver = true;
+        }
+        return passedOver ? PASSED_OVER : NONE;
+    }
+
+    /**
+     * Judges the version an index entry leads to: {@link Versions#SETTLED} if it has the key and exists for the writer,
+     * the transaction in progress it depends on, {@link #CHANGED} if it changed while it was read, or
+     * {@link #PASSED_OVER} if it is not such a row: deleted, gone, or another row by now.
+     */
+    private static long judge(Table table, Index index, byte[] key, long tid, Transaction transaction) {
+        long[] header = new long[2];
+        long[] again = new long[2];
+        boolean stored = Versions.header(table.heap(), tid, header);
+        long pending = stored ? Versions.pending(header[0], header[1], transaction) : Versions.SETTLED;
+        if (pending != Versions.SETTLED) {
+            return pending;
+        }
+        boolean stable = stored && Versions.header(table.heap(), tid, again) && Arrays.equals(header, again);
+        if (stored && !stable) {
+            return CHANGED;
+        }
+        boolean exists = stable && header[1] == TupleHeader.NONE && Arrays.equals(key, storedKey(table, index, tid));
+        return exists ? Versions.SETTLED : PASSED_OVER;
     }
 
     /** Tells whether a row with a key exists for a writer, after waiting for the transactions that decide it. */
@@ -83,20 +113,21 @@ final class KeySearch {
     static List<Row> rows(Table table, int[] columns, Object[] values, Transaction transaction) {
         byte[] wanted = encode(table, columns, values);
         Index index = leading(table, columns);
-        List<Row> rows = new ArrayList<>();
-        long pending = index != null
-                ? byIndex(table, index, columns, values, wanted, rows, transaction)
-                : byHeap(table, columns, wanted, rows, transaction);
-        while (pending != Versions.SETTLED) {
-            if (pending != CHANGED) {
+        Found found = new Found();
+        while (true) {
+            long endings = transaction.endings();
+            found.rows.clear();
+            found.passedOver = false;
+            long pending = index != null
+                    ? byIndex(table, index, columns, values, wanted, found, transaction)
+                    : byHeap(table, columns, wanted, found, transaction);
+            if (pending == Versions.SETTLED && (!found.passedOver || transaction.endings() == endings)) {
+                return found.rows;
+            }
+            if (pending != Versions.SETTLED && pending != CHANGED) {
                 transaction.awaitEnd(pending);
             }
-            rows.clear();
-            pending = index != null
-                    ? byIndex(table, index, columns, values, wanted, rows, transaction)
-                    : byHeap(table, columns, wanted, rows, transaction);
         }
-        return rows;
     }
 
     /** The key of a row's values in some columns, comparable byte for byte whatever index holds them. */
@@ -118,7 +149,7 @@ final class KeySearch {
     }
 
     private static long byIndex(
-            Table table, Index index, int[] columns, Object[] values, byte[] wanted, List<Row> rows, Transaction tx) {
+            Table table, Index index, int[] columns, Object[] values, byte[] wanted, Found found, Transaction tx) {
         int width = columns.length;
         Object[] ordered = new Object[width];
         DataType[] types = new DataType[width];
@@ -139,15 +170,17 @@ final class KeySearch {
             long tid = cursor.value();
             boolean stored =
                     table.heap().read(tid, (page, offset, length) -> version.read(table, page, offset, length));
-            long pending = stored ? version.judge(tid, table, columns, wanted, rows, tx) : Versions.SETTLED;
+            int before = found.rows.size();
+            long pending = stored ? version.judge(tid, table, columns, wanted, found, tx) : Versions.SETTLED;
             if (pending != Versions.SETTLED) {
                 return pending;
             }
+            found.passedOver |= found.rows.size() == before;
         }
         return Versions.SETTLED;
     }
 
-    private static long byHeap(Table table, int[] columns, byte[] wanted, List<Row> rows, Transaction tx) {
+    private static long byHeap(Table table, int[] columns, byte[] wanted, Found found, Transaction tx) {
         HeapCursor cursor = table.heap().cursor();
         Version version = new Version();
         int read = 0;
@@ -156,7 +189,7 @@ final class KeySearch {
                 tx.watch().check();
             }
             version.read(table, cursor.page(), cursor.offset(), cursor.length());
-            long pending = version.judge(cursor.tid(), table, columns, wanted, rows, tx);
+            long pending = version.judge(cursor.tid(), table, columns, wanted, found, tx);
             if (pending != Versions.SETTLED) {
                 return pending;
             }
@@ -226,6 +259,12 @@ final class KeySearch {
         }
     }
 
+    /** What a search for rows has gathered, and whether it passed over a version that might have been replaced. */
+    private static final class Found {
+        private final List<Row> rows = new ArrayList<>();
+        private boolean passedOver;
+    }
+
     /** A stored version, read in one go so that its header and its values belong together. */
     private static final class Version {
         private long xmin;
@@ -245,7 +284,7 @@ final class KeySearch {
          * back removes its versions and clears its marks before it ends. So the header is read again once the
          * transactions it names are known to have ended, and a version that changed meanwhile is judged anew.
          */
-        long judge(long tid, Table table, int[] columns, byte[] wanted, List<Row> rows, Transaction transaction) {
+        long judge(long tid, Table table, int[] columns, byte[] wanted, Found found, Transaction transaction) {
             @Nullable Object[] key = KeySearch.values(values, columns);
             if (Arrays.asList(key).contains(null) || !Arrays.equals(wanted, encode(table, columns, key))) {
                 return Versions.SETTLED;
@@ -258,8 +297,9 @@ final class KeySearch {
             if (!Versions.header(table.heap(), tid, now) || now[0] != xmin || now[1] != xmax) {
                 return CHANGED;
             }
+            found.passedOver |= xmax != TupleHeader.NONE;
             if (xmax == TupleHeader.NONE) {
-                rows.add(new Row(tid, xmin, values));
+                found.rows.add(new Row(tid, xmin, values));
             }
             return Versions.SETTLED;
         }
