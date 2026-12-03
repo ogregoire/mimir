@@ -68,10 +68,12 @@ each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.
 - [x] **Index seek without copying the leaf.** A scan told its bound copies only the entries it
   can use when it ends within eight of them (`BTree.seek(from, stop)`), else a leaf as before.
   Point lookups on one thread: 1.5 times; see `docs/BENCHMARKS.md`.
-- [ ] **Commit path.** `RELAXED`: no write call per commit (32 % of an update, 77 % of an
-  insert); flush by size and from a background thread, which also spares evictions from forcing
-  the log. `SYNC`: one force for all waiting commits (today 1.3 to 2.2 commits per force at 16
-  threads), waiters woken together instead of queueing on the flush lock.
+- [x] **Commit path.** One flush now serves every waiting commit (`FileWal.flush`): 7.6 commits
+  per force at 16 threads instead of 1.5, and the log reuses its buffer. `RELAXED` keeps its
+  write per commit, as it promises that a commit survives a crash of the process; commits
+  without it are a third level, `Durability.ASYNC`, written and forced by a background thread
+  (`engine.LogWriter`) about every 100 ms. Still open: evicting a dirty page forces the log
+  from the evicting session.
 - [ ] **Per-statement overhead.** Ask for due vacuums without listing every table (8 % of an
   update); look for the same kind of cost in the profiles once the larger ones are gone.
 - [ ] **Writers in parallel.** Replace the lock per table around unique checks and row storage

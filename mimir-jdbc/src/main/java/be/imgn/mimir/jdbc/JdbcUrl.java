@@ -14,8 +14,9 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A parsed JDBC URL: {@code jdbc:mimir:file:<directory>[?durability=sync|relaxed&lockTimeout=ms&statementTimeout=ms]}.
- * Settings in the URL win over the same keys in the connection properties.
+ * A parsed JDBC URL:
+ * {@code jdbc:mimir:file:<directory>[?durability=sync|relaxed|async&lockTimeout=ms&statementTimeout=ms]}. Settings in
+ * the URL win over the same keys in the connection properties.
  *
  * @param directory the database directory
  * @param durability how safe a commit is when it returns
@@ -97,7 +98,7 @@ record JdbcUrl(Path directory, Durability durability, Duration lockTimeout, Dura
         try {
             return Durability.valueOf(setting.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw invalid("durability must be sync or relaxed, not '" + setting + "'");
+            throw invalid("durability must be sync, relaxed or async, not '" + setting + "'");
         }
     }
 

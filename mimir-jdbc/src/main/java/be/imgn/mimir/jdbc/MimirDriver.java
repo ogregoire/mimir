@@ -53,7 +53,7 @@ public final class MimirDriver implements Driver {
     public DriverPropertyInfo[] getPropertyInfo(String url, @Nullable Properties info) {
         DriverPropertyInfo durability = new DriverPropertyInfo(JdbcUrl.DURABILITY, "sync");
         durability.description = "how safe a commit is when it returns";
-        durability.choices = new String[] {"sync", "relaxed"};
+        durability.choices = new String[] {"sync", "relaxed", "async"};
         DriverPropertyInfo lock = new DriverPropertyInfo(JdbcUrl.LOCK_TIMEOUT, "0");
         lock.description = "milliseconds a statement waits for a lock, 0 for no limit";
         DriverPropertyInfo statement = new DriverPropertyInfo(JdbcUrl.STATEMENT_TIMEOUT, "0");

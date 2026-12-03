@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -268,10 +269,45 @@ class CrashRecoveryTest {
 
     @Test
     void relaxedDurabilityLosesOnlyTheLatestCommits() throws IOException {
+        losesOnlyTheLatestCommits(Durability.RELAXED);
+    }
+
+    @Test
+    void asyncDurabilityLosesOnlyTheLatestCommits() throws IOException {
+        losesOnlyTheLatestCommits(Durability.ASYNC);
+    }
+
+    @Test
+    void asyncCommitsReachTheDiskSoonAndAtClose() throws Exception {
+        DatabaseOptions async = DatabaseOptions.defaults().durability(Durability.ASYNC);
+        Path home = temp.resolve("async-idle");
+        Files.createDirectories(home);
+        Engine engine = Engine.open(home, async);
+        try (Session session = engine.connect()) {
+            session.execute("CREATE TABLE t (id INT PRIMARY KEY)").close();
+            session.execute("INSERT INTO t VALUES (1)").close();
+            long end = engine.log().end();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (engine.log().forced() < end && System.nanoTime() < deadline) {
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertThat(engine.log().forced()).as("forced by the log writer").isGreaterThanOrEqualTo(end);
+            for (int i = 2; i <= 500; i++) {
+                session.execute("INSERT INTO t VALUES (?)", i).close();
+            }
+        }
+        engine.close();
+        try (Database database = Mimir.open(home, async);
+                Session session = database.connect()) {
+            assertThat(rows(session, "SELECT count(*), max(id) FROM t")).containsExactly("500|500");
+        }
+    }
+
+    private void losesOnlyTheLatestCommits(Durability durability) throws IOException {
         random.setSeed(17);
-        DatabaseOptions relaxed = DatabaseOptions.defaults().durability(Durability.RELAXED);
+        DatabaseOptions relaxed = DatabaseOptions.defaults().durability(durability);
         for (int round = 0; round < 5; round++) {
-            Path home = temp.resolve("relaxed" + round);
+            Path home = temp.resolve(durability + "-" + round);
             Files.createDirectories(home);
             FaultyPageStore[] store = new FaultyPageStore[1];
             Engine engine = Engine.open(home, relaxed, FRAMES, inner -> {
@@ -295,7 +331,7 @@ class CrashRecoveryTest {
                 model.forEach((k, v) -> rows.add(k + "|" + v));
                 histories.add(rows);
             }
-            Path copy = temp.resolve("relaxed-copy" + round);
+            Path copy = temp.resolve(durability + "-copy" + round);
             crash(engine, store[0], home, copy);
             engine.abandon();
             try (Database database = Mimir.open(copy);

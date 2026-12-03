@@ -2,6 +2,7 @@ package be.imgn.mimir.engine;
 
 import be.imgn.mimir.Database;
 import be.imgn.mimir.DatabaseOptions;
+import be.imgn.mimir.Durability;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
@@ -67,12 +68,14 @@ public final class Engine implements Database {
     private final TxManager transactions;
     private final Set<EngineSession> sessions = ConcurrentHashMap.newKeySet();
     private final DatabaseOptions options;
+    private final @Nullable LogWriter logWriter;
     private final Duration schemaLockTimeout = Duration.ofMillis(Long.getLong(SCHEMA_LOCK_TIMEOUT, DEFAULT_TIMEOUT));
     private volatile boolean closed;
     private boolean flushed;
 
     private Engine(PageStore store, BufferPool pool, Catalog catalog, PageLog pageLog, DatabaseOptions options) {
         this.options = options;
+        this.logWriter = options.durability() == Durability.ASYNC ? LogWriter.start(pageLog.wal()) : null;
         this.wal = pageLog.wal();
         this.pageLog = pageLog;
         this.store = store;
@@ -150,6 +153,7 @@ public final class Engine implements Database {
         try {
             if (!flushed) {
                 flushed = true;
+                stopLogWriter();
                 checkpoint();
                 pool.close();
                 wal.close();
@@ -216,9 +220,16 @@ public final class Engine implements Database {
         closed = true;
         flushed = true;
         sessions.clear();
+        stopLogWriter();
         pool.abandon();
         wal.close();
         store.close();
+    }
+
+    private void stopLogWriter() {
+        if (logWriter != null) {
+            logWriter.stop();
+        }
     }
 
     /** The log of the database, for tests that simulate crashes. */

@@ -33,7 +33,7 @@ final class LogRecords implements TxLog {
         long end = wal.append(record(COMMIT, xid));
         if (durability == Durability.SYNC) {
             wal.force(end);
-        } else {
+        } else if (durability == Durability.RELAXED) {
             wal.write(end);
         }
     }
