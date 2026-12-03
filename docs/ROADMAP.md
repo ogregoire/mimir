@@ -57,7 +57,8 @@ Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
   every wait for a transaction or for the schema lock and every 1024 rows of the row loops;
   `Session.cancel()`, `lockTimeout`, `statementTimeout`; defaults in `DatabaseOptions`.
   `55P03` on a lock timeout, `57014` on a statement timeout or a cancel.
-- [ ] `SET` / `RESET` / `SHOW lock_timeout | statement_timeout`.
+- [x] `SET` / `RESET` / `SHOW lock_timeout | statement_timeout` (`engine.Settings`). Script
+  `17_timeouts.test`.
 - [ ] Driver: `cancel()`, `setQueryTimeout`, URL properties.
 - [ ] Documents.
 

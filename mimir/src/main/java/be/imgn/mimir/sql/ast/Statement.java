@@ -22,6 +22,8 @@ public sealed interface Statement
                 Statement.Savepoint,
                 Statement.Release,
                 Statement.SetTransaction,
+                Statement.SetOption,
+                Statement.Show,
                 Statement.Vacuum,
                 Statement.Explain {
 
@@ -377,6 +379,21 @@ public sealed interface Statement
      * @param isolation the isolation level
      */
     record SetTransaction(Isolation isolation) implements Statement {}
+
+    /**
+     * {@code SET name = value}, {@code SET name TO DEFAULT} or {@code RESET name}.
+     *
+     * @param name the setting
+     * @param value its new value as written, or null for the value sessions start with
+     */
+    record SetOption(String name, @Nullable String value) implements Statement {}
+
+    /**
+     * {@code SHOW name}.
+     *
+     * @param name the setting
+     */
+    record Show(String name) implements Statement {}
 
     /**
      * {@code VACUUM [table]}.

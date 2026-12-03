@@ -72,6 +72,9 @@ public final class SqlState {
     /** An object with the name exists already. */
     public static final String DUPLICATE_OBJECT = "42710";
 
+    /** A setting was given a value it cannot take. */
+    public static final String INVALID_PARAMETER_VALUE = "22023";
+
     /** A foreign key cannot be declared as given. */
     public static final String INVALID_FOREIGN_KEY = "42830";
 

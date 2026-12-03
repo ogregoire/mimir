@@ -1,0 +1,144 @@
+# lock_timeout and statement_timeout: SET, SHOW, RESET, and a wait that ends.
+
+query
+SHOW lock_timeout
+----
+0
+
+query
+SHOW statement_timeout
+----
+0
+
+statement ok
+SET lock_timeout = 250
+
+query
+SHOW lock_timeout
+----
+250ms
+
+statement ok
+SET lock_timeout TO '2s'
+
+query
+SHOW LOCK_TIMEOUT
+----
+2s
+
+statement ok
+SET statement_timeout = '3 min'
+
+query
+SHOW statement_timeout
+----
+3min
+
+statement ok
+SET statement_timeout = '1h'
+
+query
+SHOW statement_timeout
+----
+60min
+
+statement ok
+SET statement_timeout TO DEFAULT
+
+statement ok
+RESET lock_timeout
+
+query
+SHOW lock_timeout
+----
+0
+
+statement error 42704
+SET nothing = 1
+
+statement error 42704
+SHOW nothing
+
+statement error 42704
+RESET nothing
+
+statement error 22023
+SET lock_timeout = 'soon'
+
+statement error 22023
+SET lock_timeout = '5 fortnights'
+
+statement error 42601
+SET lock_timeout = -1
+
+statement error 42601
+SET lock_timeout
+
+# The words stay usable as names.
+statement ok
+CREATE TABLE show (reset INT PRIMARY KEY, v INT)
+
+statement ok
+INSERT INTO show VALUES (1, 0)
+
+# A setting belongs to its session and outlives transactions.
+
+session other
+
+statement ok
+SET lock_timeout = '150ms'
+
+statement ok
+BEGIN
+
+statement ok
+SET statement_timeout = '10s'
+
+statement ok
+ROLLBACK
+
+query
+SHOW statement_timeout
+----
+10s
+
+session main
+
+query
+SHOW lock_timeout
+----
+0
+
+statement ok
+BEGIN
+
+statement count 1
+UPDATE show SET v = 1 WHERE reset = 1
+
+session other
+
+statement error 55P03
+UPDATE show SET v = 2 WHERE reset = 1
+
+statement error 55P03
+DELETE FROM show
+
+query
+SELECT v FROM show
+----
+0
+
+session main
+
+statement ok
+COMMIT
+
+session other
+
+statement count 1
+UPDATE show SET v = v + 1 WHERE reset = 1
+
+query
+SELECT v FROM show
+----
+2

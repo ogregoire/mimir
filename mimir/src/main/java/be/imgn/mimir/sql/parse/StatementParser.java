@@ -47,7 +47,15 @@ final class StatementParser {
         STATEMENTS.put(Keyword.ROLLBACK, StatementParser::rollback);
         STATEMENTS.put(Keyword.SAVEPOINT, p -> new Statement.Savepoint(p.skipThenIdentifier()));
         STATEMENTS.put(Keyword.RELEASE, StatementParser::release);
-        STATEMENTS.put(Keyword.SET, StatementParser::setTransaction);
+        STATEMENTS.put(Keyword.SET, StatementParser::set);
+        STATEMENTS.put(Keyword.RESET, p -> {
+            p.tokens.advance();
+            return new Statement.SetOption(p.tokens.identifier(), null);
+        });
+        STATEMENTS.put(Keyword.SHOW, p -> {
+            p.tokens.advance();
+            return new Statement.Show(p.tokens.identifier());
+        });
         STATEMENTS.put(Keyword.EXPLAIN, p -> new Statement.Explain(p.skipThenStatement()));
 
         COLUMN_CONSTRAINTS.put(Keyword.NOT, (p, c) -> {
@@ -525,12 +533,29 @@ final class StatementParser {
         return new Statement.Begin(isolation());
     }
 
-    private Statement setTransaction() {
+    private Statement set() {
         tokens.advance();
-        tokens.expect(Keyword.TRANSACTION);
-        tokens.expect(Keyword.ISOLATION);
-        tokens.expect(Keyword.LEVEL);
-        return new Statement.SetTransaction(isolation());
+        if (tokens.accept(Keyword.TRANSACTION)) {
+            tokens.expect(Keyword.ISOLATION);
+            tokens.expect(Keyword.LEVEL);
+            return new Statement.SetTransaction(isolation());
+        }
+        String name = tokens.identifier();
+        if (!tokens.accept(Keyword.TO)) {
+            tokens.expect(TokenKind.EQ);
+        }
+        if (tokens.accept(Keyword.DEFAULT)) {
+            return new Statement.SetOption(name, null);
+        }
+        if (tokens.at(TokenKind.STRING)) {
+            return new Statement.SetOption(name, tokens.string());
+        }
+        if (!tokens.at(TokenKind.INTEGER)) {
+            throw tokens.error();
+        }
+        String value = tokens.raw();
+        tokens.advance();
+        return new Statement.SetOption(name, value);
     }
 
     private Statement.Isolation isolation() {

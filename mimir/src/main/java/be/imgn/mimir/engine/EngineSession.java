@@ -1,11 +1,13 @@
 package be.imgn.mimir.engine;
 
+import be.imgn.mimir.DataType;
 import be.imgn.mimir.MimirException;
 import be.imgn.mimir.PreparedQuery;
 import be.imgn.mimir.Result;
 import be.imgn.mimir.Session;
 import be.imgn.mimir.SqlState;
 import be.imgn.mimir.StatementKind;
+import be.imgn.mimir.TypeKind;
 import be.imgn.mimir.exec.ExecContext;
 import be.imgn.mimir.exec.Outcome;
 import be.imgn.mimir.exec.Prepared;
@@ -17,6 +19,7 @@ import be.imgn.mimir.tx.TupleHeader;
 import be.imgn.mimir.tx.Watch;
 import be.imgn.mimir.tx.WriteConflict;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -47,7 +50,8 @@ final class EngineSession implements Session {
             Statement.Rollback.class, (s, t) -> s.rollback(((Statement.Rollback) t).savepoint()),
             Statement.Savepoint.class, (s, t) -> s.working().savepoint(((Statement.Savepoint) t).name()),
             Statement.Release.class, (s, t) -> s.working().releaseSavepoint(((Statement.Release) t).name()),
-            Statement.SetTransaction.class, (s, t) -> s.isolate(((Statement.SetTransaction) t).isolation()));
+            Statement.SetTransaction.class, (s, t) -> s.isolate(((Statement.SetTransaction) t).isolation()),
+            Statement.SetOption.class, (s, t) -> s.set((Statement.SetOption) t));
     private static final Map<Statement.Isolation, Isolation> LEVELS = new EnumMap<>(Statement.Isolation.class);
 
     private final Engine engine;
@@ -107,6 +111,16 @@ final class EngineSession implements Session {
         return limit;
     }
 
+    private Outcome shown(String name) {
+        List<Object[]> rows = new ArrayList<>();
+        rows.add(new Object[] {Settings.show(this, name)});
+        return new Outcome(List.of(name), List.of(DataType.of(TypeKind.TEXT)), rows, 0);
+    }
+
+    private void set(Statement.SetOption option) {
+        Settings.set(this, engine, option.name(), option.value());
+    }
+
     /** Makes a watch the one a cancel request reaches, while its statement runs or its result is read. */
     void watching(Watch watch) {
         current = watch;
@@ -157,7 +171,9 @@ final class EngineSession implements Session {
             Result result;
             Watch watch = control != null ? Watch.NONE : new Watch(statementTimeout, lockTimeout);
             current = watch;
-            if (control != null) {
+            if (statement instanceof Statement.Show show) {
+                result = new MaterializedResult(shown(show.name()));
+            } else if (control != null) {
                 control.accept(this, statement);
                 result = new MaterializedResult(Outcome.count(0));
             } else if (transaction == null) {

@@ -26,7 +26,8 @@ public final class Prepared {
             Statement.Delete.class, StatementKind.ROWS,
             Statement.Truncate.class, StatementKind.ROWS,
             Statement.Vacuum.class, StatementKind.UTILITY,
-            Statement.Explain.class, StatementKind.UTILITY);
+            Statement.Explain.class, StatementKind.UTILITY,
+            Statement.Show.class, StatementKind.UTILITY);
 
     private final Executor executor;
     private final Catalog catalog;
