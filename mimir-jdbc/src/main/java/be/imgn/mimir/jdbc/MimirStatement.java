@@ -53,7 +53,7 @@ class MimirStatement extends UnsupportedStatement {
             throws SQLException {
         requireOpen();
         closeResults();
-        Result result = connection.execute(prepared, sql, parameters);
+        Result result = connection.execute(prepared, sql, parameters, queryTimeout);
         if (wantsKeys && prepared.kind() == StatementKind.ROWS) {
             keys = new MimirResultSet(this, result, 0);
             updateCount = result.updateCount();
@@ -318,7 +318,16 @@ class MimirStatement extends UnsupportedStatement {
     @Override
     public void setQueryTimeout(int seconds) throws SQLException {
         requireOpen();
+        if (seconds < 0) {
+            throw new SQLException("the query timeout cannot be negative", "22023");
+        }
         queryTimeout = seconds;
+    }
+
+    @Override
+    public void cancel() throws SQLException {
+        requireOpen();
+        connection.cancel();
     }
 
     @Override

@@ -40,7 +40,9 @@ class MimirDriverTest {
         assertThat(DriverManager.getDriver("jdbc:mimir:file:/tmp/db")).isInstanceOf(MimirDriver.class);
         assertThat(new MimirDriver().connect("jdbc:postgresql://localhost/db", null))
                 .isNull();
-        assertThat(new MimirDriver().getPropertyInfo(url(), null)).hasSize(1);
+        assertThat(new MimirDriver().getPropertyInfo(url(), null))
+                .extracting(info -> info.name)
+                .containsExactly("durability", "lockTimeout", "statementTimeout");
     }
 
     @Test

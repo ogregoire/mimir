@@ -59,7 +59,7 @@ Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
   `55P03` on a lock timeout, `57014` on a statement timeout or a cancel.
 - [x] `SET` / `RESET` / `SHOW lock_timeout | statement_timeout` (`engine.Settings`). Script
   `17_timeouts.test`.
-- [ ] Driver: `cancel()`, `setQueryTimeout`, URL properties.
+- [x] Driver: `cancel()`, `setQueryTimeout`, URL properties `lockTimeout` and `statementTimeout`.
 - [ ] Documents.
 
 ## Next milestone: 9. Performance pass

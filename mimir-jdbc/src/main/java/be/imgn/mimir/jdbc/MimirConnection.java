@@ -15,6 +15,7 @@ import java.sql.SQLTransactionRollbackException;
 import java.sql.SQLWarning;
 import java.sql.Savepoint;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -67,7 +68,10 @@ final class MimirConnection extends UnsupportedConnection {
         JdbcUrl parsed = JdbcUrl.parse(url, properties);
         Databases.Shared shared = Databases.acquire(parsed.directory(), parsed.durability());
         try {
-            return new MimirConnection(shared.database().connect(), url, () -> Databases.release(shared));
+            Session session = shared.database().connect();
+            session.lockTimeout(parsed.lockTimeout());
+            session.statementTimeout(parsed.statementTimeout());
+            return new MimirConnection(session, url, () -> Databases.release(shared));
         } catch (MimirException e) {
             Databases.release(shared);
             throw Errors.translate(e);
@@ -100,13 +104,8 @@ final class MimirConnection extends UnsupportedConnection {
         }
     }
 
-    /**
-     * Executes a prepared statement, first starting or ending a transaction as its kind and the autocommit mode
-     * require.
-     */
-    Result execute(PreparedQuery prepared, String sql, @Nullable Object[] parameters) throws SQLException {
-        requireOpen();
-        StatementKind kind = prepared.kind();
+    /** Starts or ends a transaction as a statement and the autocommit mode require; returns its control, if any. */
+    private @Nullable TransactionControl around(StatementKind kind, String sql) throws SQLException {
         TransactionControl control = kind == StatementKind.TRANSACTION ? TransactionControl.of(sql) : null;
         boolean alone = kind == StatementKind.DEFINITION || TransactionControl.isVacuum(kind, sql);
         if (alone && inTransaction) {
@@ -114,7 +113,20 @@ final class MimirConnection extends UnsupportedConnection {
         } else if (!alone && !autoCommit && !inTransaction && (control == null || control.needsTransaction())) {
             begin();
         }
+        return control;
+    }
+
+    /**
+     * Executes a prepared statement, first starting or ending a transaction as its kind and the autocommit mode
+     * require.
+     */
+    Result execute(PreparedQuery prepared, String sql, @Nullable Object[] parameters, int timeoutSeconds)
+            throws SQLException {
+        requireOpen();
+        TransactionControl control = around(prepared.kind(), sql);
+        Duration usual = session.statementTimeout();
         try {
+            session.statementTimeout(timeoutSeconds > 0 ? Duration.ofSeconds(timeoutSeconds) : usual);
             Result result = prepared.execute(parameters);
             if (control != null) {
                 inTransaction = control.after(inTransaction);
@@ -124,7 +136,14 @@ final class MimirConnection extends UnsupportedConnection {
         } catch (MimirException e) {
             failed |= inTransaction;
             throw Errors.translate(e);
+        } finally {
+            session.statementTimeout(usual);
         }
+    }
+
+    /** Asks the statement the connection is running, if any, to stop; callable from any thread. */
+    void cancel() {
+        session.cancel();
     }
 
     /** Called when reading a result failed: inside a transaction that is as fatal as a failing statement. */

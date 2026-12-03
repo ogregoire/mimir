@@ -17,6 +17,7 @@ import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.SQLSyntaxErrorException;
+import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.sql.Time;
 import java.sql.Timestamp;
@@ -30,6 +31,11 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -354,5 +360,69 @@ class StatementTest {
                 assertThat(names).containsExactly("a", "b", "d");
             }
         }
+    }
+
+    @Test
+    void aStatementIsCancelledOrTimesOut() throws Exception {
+        run("CREATE TABLE n (i INT PRIMARY KEY)");
+        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO n VALUES (?)")) {
+            for (int i = 0; i < 120; i++) {
+                insert.setInt(1, i);
+                insert.addBatch();
+            }
+            insert.executeBatch();
+        }
+        String many = "SELECT count(*) FROM n a, n b, n c, n d";
+        try (Statement statement = connection.createStatement();
+                ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            statement.setQueryTimeout(1);
+            assertThat(statement.getQueryTimeout()).isEqualTo(1);
+            assertThatThrownBy(() -> statement.executeQuery(many))
+                    .isInstanceOf(SQLTimeoutException.class)
+                    .hasFieldOrPropertyWithValue("SQLState", "57014");
+            assertThatThrownBy(() -> statement.setQueryTimeout(-1)).isInstanceOf(SQLException.class);
+
+            statement.setQueryTimeout(0);
+            statement.cancel();
+            Future<SQLException> running = pool.submit(() -> {
+                try (ResultSet rows = statement.executeQuery(many)) {
+                    return rows.next() ? null : new SQLException("no row");
+                } catch (SQLException e) {
+                    return e;
+                }
+            });
+            assertThatThrownBy(() -> running.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            statement.cancel();
+            SQLException cancelled = running.get(60, TimeUnit.SECONDS);
+            assertThat(cancelled instanceof SQLTimeoutException).isFalse();
+            assertThat(cancelled.getSQLState()).isEqualTo("57014");
+            assertThat(rows("SELECT count(*) FROM n")).containsExactly("120");
+        }
+    }
+
+    @Test
+    void theUrlSetsTheTimeoutsOfItsConnection() throws SQLException {
+        run("CREATE TABLE t (id INT PRIMARY KEY, v INT)");
+        run("INSERT INTO t VALUES (1, 0)");
+        String url =
+                "jdbc:mimir:file:" + dir.resolve("db") + "?durability=relaxed&lockTimeout=150&statementTimeout=60000";
+        try (Connection other = DriverManager.getConnection(url);
+                Statement theirs = other.createStatement();
+                Statement mine = connection.createStatement();
+                ResultSet shown = theirs.executeQuery("SHOW lock_timeout")) {
+            assertThat(shown.next()).isTrue();
+            assertThat(shown.getString(1)).isEqualTo("150ms");
+            connection.setAutoCommit(false);
+            mine.executeUpdate("UPDATE t SET v = 1 WHERE id = 1");
+            assertThatThrownBy(() -> theirs.executeUpdate("UPDATE t SET v = 2 WHERE id = 1"))
+                    .hasFieldOrPropertyWithValue("SQLState", "55P03");
+            connection.rollback();
+            connection.setAutoCommit(true);
+            theirs.execute("SET statement_timeout = 0");
+            assertThat(theirs.executeUpdate("UPDATE t SET v = 2 WHERE id = 1")).isEqualTo(1);
+        }
+        assertThatThrownBy(
+                        () -> DriverManager.getConnection("jdbc:mimir:file:" + dir.resolve("db") + "?lockTimeout=soon"))
+                .isInstanceOf(SQLException.class);
     }
 }

@@ -25,12 +25,16 @@ final class Errors {
             "40", SQLTransactionRollbackException::new,
             "42", SQLSyntaxErrorException::new);
 
+    private static final String CANCEL_REQUEST = "user request";
+
     private Errors() {}
 
     /** Converts an engine failure, keeping its message and SQLSTATE and attaching it as the cause. */
     static SQLException translate(MimirException e) {
         String state = e.sqlState();
-        BiFunction<String, String, SQLException> factory = SqlState.QUERY_CANCELED.equals(state)
+        boolean timedOut = SqlState.QUERY_CANCELED.equals(state)
+                && !String.valueOf(e.getMessage()).endsWith(CANCEL_REQUEST);
+        BiFunction<String, String, SQLException> factory = timedOut
                 ? SQLTimeoutException::new
                 : BY_CLASS.getOrDefault(state.substring(0, CLASS_LENGTH), SQLException::new);
         SQLException translated = factory.apply(e.getMessage(), state);
