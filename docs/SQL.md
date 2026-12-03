@@ -58,6 +58,14 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 
   Constraints without a name get PostgreSQL's: `t_pkey`, `t_c_key`, `t_c_check`, `t_check`,
   `t_c_fkey`. Two constraints of a table cannot share a name (`42710`).
+- **Timeouts**: `SET lock_timeout = v` and `SET statement_timeout = v` (`=` or `TO`), where `v`
+  is a number of milliseconds, a string with a unit (`'500ms'`, `'2s'`, `'3 min'`, `'1h'`,
+  `'1d'`) or `DEFAULT`; `RESET name`; `SHOW name`. `0` means no limit, which is the default. A
+  statement that waits longer than `lock_timeout` for a row another transaction holds, or for
+  the schema, fails with `55P03`; one that runs longer than `statement_timeout`, the reading of
+  its result included, fails with `57014`, as does one that is cancelled (`Session.cancel()`,
+  JDBC `Statement.cancel()`). The statement fails like any other: in a transaction block, the
+  block is failed until rolled back, wholly or to a savepoint.
 - `EXPLAIN query`.
 - **Catalog**, read-only: `information_schema.tables` (`table_catalog`, `table_schema`,
   `table_name`, `table_type`), `information_schema.columns` (`table_catalog`, `table_schema`,
@@ -80,8 +88,12 @@ Everything below is covered by scripts in `mimir/src/test/resources/sql`.
 ## Deviations from PostgreSQL
 
 - Tables and indexes cannot be created or dropped inside a transaction block (`0A000`). Such a
-  statement waits for writing transactions to end and gives up after 10 seconds (`55P03`; system
-  property `mimir.schemaLockTimeoutMillis`).
+  statement waits for writing transactions to end and gives up after its `lock_timeout`, or
+  after 10 seconds when it has none (`55P03`; system property `mimir.schemaLockTimeoutMillis`).
+- `SET` of a setting is not undone when its transaction rolls back, and there is no
+  `SET LOCAL`. The only settings are `lock_timeout` and `statement_timeout`. A cancel or a
+  timeout is noticed within about ten milliseconds while waiting and every 1024 rows while
+  working, not instantly; a statement that has begun to commit completes.
 - Under `READ COMMITTED`, a statement that meets a row changed by a transaction that committed
   after the statement began is undone and run again as a whole, where PostgreSQL re-checks that
   one row. Its result is that of a statement started after the other commit. After 1000 such

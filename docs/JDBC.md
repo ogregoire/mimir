@@ -9,7 +9,7 @@ what it does not support is listed at the end.
 
 | | |
 |---|---|
-| URL | `jdbc:mimir:file:<directory>[?durability=sync\|relaxed]` |
+| URL | `jdbc:mimir:file:<directory>[?durability=sync\|relaxed&lockTimeout=<ms>&statementTimeout=<ms>]` |
 | Property | `durability` = `sync` (default) or `relaxed`; the URL wins over the property |
 | Reserved | `jdbc:mimir:mem:<name>`, `jdbc:mimir://host:port/db` (`0A000`) |
 
@@ -54,7 +54,14 @@ To use JDBC on a database the application opened with `Mimir.open`, create
   column names, those columns. Other statements return an empty key set.
 - Batches run their statements in order; a failure stops the batch with a
   `BatchUpdateException` carrying the counts so far.
-- Accepted and ignored: query timeout, fetch size, network timeout, `setSchema`, `setCatalog`,
+- `Statement.setQueryTimeout(seconds)` limits each execution of the statement and the reading
+  of its result; when it passes, the statement fails with `SQLTimeoutException` (`57014`).
+  `Statement.cancel()`, from any thread, stops the statement the connection is running, which
+  fails with `57014` (not a `SQLTimeoutException`); it does nothing when none is running. The
+  URL settings or connection properties `lockTimeout` and `statementTimeout`, in milliseconds,
+  set the connection's `lock_timeout` and `statement_timeout`; `SET` changes them later. A
+  wait for a lock that lasts longer than `lock_timeout` fails with `55P03`.
+- Accepted and ignored: fetch size, network timeout, `setSchema`, `setCatalog`,
   `setReadOnly`, client info.
 
 ## Types
@@ -99,5 +106,5 @@ is unknown and table names are empty. `ParameterMetaData` reports the number of 
 Scrollable or updatable result sets; `CallableStatement`; JDBC escape syntax (`{fn …}`,
 `{d …}`); several statements in one string; `Blob`/`Clob` locators (streams and readers are read
 fully into `BYTEA`/`TEXT` values), arrays, structs, `SQLXML`, `RowId`, `Ref`, URL values;
-cancellation and real timeouts; XA and pooled-connection interfaces; generated keys by column
+XA and pooled-connection interfaces; generated keys by column
 index or for `UPDATE`/`DELETE`; type maps.

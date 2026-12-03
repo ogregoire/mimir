@@ -35,9 +35,11 @@ roadmap and ADR 0013). Items were checked against the code and the other documen
 - [ ] **`SELECT ... FOR UPDATE / FOR SHARE`.** No way to lock rows that were read.
 - [ ] **`SERIALIZABLE`** is rejected (`0A000`); `REPEATABLE READ` is snapshot isolation, which
   allows write skew.
-- [ ] **Timeouts.** No lock timeout, statement timeout or idle-transaction timeout: a session
-  waiting for a row waits until the other transaction ends. Only schema changes give up (10 s).
-- [ ] **Cancellation.** A running statement cannot be interrupted from another thread.
+- [ ] **Timeouts and cancellation, what is left**: no idle-in-transaction timeout, so a
+  forgotten open transaction still holds its rows until someone ends it (others now give up
+  instead of hanging, if they set `lock_timeout`); no `SET LOCAL`, and `SET` is not undone by
+  a rollback; a statement cannot be stopped while it commits, waits for the log to be forced,
+  or runs the automatic vacuum; no default limits (both timeouts are off unless set).
 - [ ] **Writers to one table run one at a time**: one lock per table around unique checks and
   row storage. (M9)
 - [ ] **Undo log in memory.** A transaction that changes many rows can exhaust the heap.
@@ -161,7 +163,8 @@ Measured in `docs/BENCHMARKS.md`; ordered and explained in the roadmap and ADR 0
 - [ ] **No result or parameter metadata before execution**: `PreparedStatement.getMetaData()`
   and parameter types are unknown until the statement has run. Frameworks ask for both.
 - [ ] **Not tried with a connection pool, an ORM or a migration tool.**
-- [ ] **Cancellation and timeouts**: `cancel()` and `setQueryTimeout` do nothing useful.
+- [ ] `Statement.cancel()` cancels whatever its connection is running, also when another
+  statement of the same connection started it; `setQueryTimeout` has whole seconds only.
 - [ ] **Closing the last connection closes the database**, which checkpoints; connect-per-request
   code pays that each time.
 - [ ] `executeQuery` on a statement that returns no rows fails only after running it.

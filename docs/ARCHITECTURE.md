@@ -184,6 +184,11 @@ or the key or tuple bytes.
 - Statements hold the schema lock (`Engine`, a `StampedLock`) shared; `CREATE`/`DROP` take it
   exclusively, in short attempts so that waiting for it never queues other statements, and give
   up with `55P03` after 10 seconds.
+- A statement is stopped only by its own look at its `tx.Watch` (deadline, lock timeout, cancel
+  request): between 10 ms slices of a wait for a transaction or for the schema lock, and every
+  1024 rows in the loops over rows (`ExecContext.check`). No thread is ever interrupted: an
+  interrupt would close the `FileChannel`s the thread is using. Commit, rollback, undo,
+  recovery, checkpoints and the automatic vacuum never look at a watch.
 - A writer claims a row version by setting `xmax` under the page latch. If another transaction in
   progress holds it, the writer waits for that transaction to end (`TxManager.awaitEnd`, which
   refuses to close a cycle: `40P01`). If the other transaction committed, a READ COMMITTED

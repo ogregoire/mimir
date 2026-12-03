@@ -49,20 +49,18 @@ resolved per catalog generation. Tests: `16_alter_table.test`, `SqlPrinterTest`,
 On the way, a bug of the foreign-key work was found and fixed: a referencing row whose deletion
 was being rolled back could be taken for deleted (`KeySearch`).
 
-## In progress: timeouts and cancellation
+## Timeouts and cancellation as delivered
 
-Taken ahead of milestone 9 at the owner's request (`docs/TODO.md`).
+Taken ahead of milestone 9 at the owner's request. A `tx.Watch` per running statement holds its
+deadline, its lock timeout and the cancel request; waits for a transaction and for the schema
+lock run in 10 ms slices with a look at it, the loops over rows look every 1024 rows, and no
+thread is interrupted. `Session.cancel()`, `lockTimeout`, `statementTimeout` and their
+`DatabaseOptions` defaults; `SET` / `RESET` / `SHOW lock_timeout | statement_timeout`
+(`engine.Settings`); in the driver `Statement.cancel()`, `setQueryTimeout` and the URL
+properties `lockTimeout` and `statementTimeout`. `55P03` on a lock timeout, `57014` on a
+statement timeout or a cancel. Tests: `ConcurrencyTest`, `17_timeouts.test`, `StatementTest`.
 
-- [x] Engine and API: a `tx.Watch` per running statement, looked at between 10 ms slices of
-  every wait for a transaction or for the schema lock and every 1024 rows of the row loops;
-  `Session.cancel()`, `lockTimeout`, `statementTimeout`; defaults in `DatabaseOptions`.
-  `55P03` on a lock timeout, `57014` on a statement timeout or a cancel.
-- [x] `SET` / `RESET` / `SHOW lock_timeout | statement_timeout` (`engine.Settings`). Script
-  `17_timeouts.test`.
-- [x] Driver: `cancel()`, `setQueryTimeout`, URL properties `lockTimeout` and `statementTimeout`.
-- [ ] Documents.
-
-## Next milestone: 9. Performance pass
+## Current milestone: 9. Performance pass
 
 Not started. The order is by measured gain per cost (`docs/BENCHMARKS.md`, ADR 0013). After
 each step, run the benchmarks again and add a dated section to `docs/BENCHMARKS.md`.
